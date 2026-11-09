@@ -1,0 +1,315 @@
+name: Node
+instanceOf: Core:Model
+elements:
+  - name: express
+    instanceOf: Core:Package
+    elements:
+      - name: Server
+        instanceOf: Core:Class
+        icon: thesvg:nodedotjs
+        color: '#339933'
+        extends:
+          - Core:RootElement
+        properties:
+          - name: application
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Application:app.Application
+          - name: port
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Number
+          - name: routers
+            instanceOf: Core:Relation
+            multiple: true
+            to: Node:express.Router
+            composite: true
+            opposite: Node:express.Router.server
+          - name: services
+            instanceOf: Core:Relation
+            multiple: true
+            to: Node:service.Service
+            composite: true
+            opposite: Node:service.Service.server
+          - name: models
+            instanceOf: Core:Relation
+            multiple: true
+            to: Node:mongoose.Model
+            composite: true
+            opposite: Node:mongoose.Model.server
+      - name: Router
+        instanceOf: Core:Class
+        icon: mui:CallSplit
+        extends:
+          - Core:Element
+        properties:
+          - name: server
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Node:express.Server
+            opposite: Node:express.Server.routers
+          - name: resource
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Application:http.Resource
+            filter: |
+              export default function run(resource: any, owner: any): boolean {
+                return !!resource && !!owner && !!resource.api && !!owner.server && resource.api.application === owner.server.application
+              }
+          - name: endpoints
+            instanceOf: Core:Relation
+            multiple: true
+            to: Application:http.Endpoint
+            filter: |
+              export default function run(endpoint: any, owner: any): boolean {
+                return !!endpoint && !!owner && !!owner.resource && endpoint.resource === owner.resource
+              }
+          - name: service
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Node:service.Service
+            filter: |
+              export default function run(service: any, owner: any): boolean {
+                return !!service && !!owner && !!owner.server && service.server === owner.server
+              }
+  - name: service
+    instanceOf: Core:Package
+    elements:
+      - name: Service
+        instanceOf: Core:Class
+        icon: mui:Build
+        extends:
+          - Core:Element
+        properties:
+          - name: server
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Node:express.Server
+            opposite: Node:express.Server.services
+          - name: models
+            instanceOf: Core:Relation
+            multiple: true
+            to: Node:mongoose.Model
+            filter: |
+              export default function run(model: any, owner: any): boolean {
+                return !!model && !!owner && !!owner.server && model.server === owner.server
+              }
+  - name: mongoose
+    instanceOf: Core:Package
+    elements:
+      - name: Model
+        instanceOf: Core:Class
+        icon: thesvg:mongoose
+        color: '#880000'
+        extends:
+          - Core:Element
+        properties:
+          - name: server
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Node:express.Server
+            opposite: Node:express.Server.models
+          - name: collection
+            instanceOf: Core:Relation
+            mandatory: true
+            to: Application:mongo.Collection
+            filter: >
+              export default function run(collection: any, owner: any): boolean
+              {
+                if (!collection || !owner || !owner.server || !collection._workspace) return false
+                const collectionClass = collection._workspace._get('Application:mongo.Collection')
+                return !!collectionClass && collection.instanceOf._inherits(collectionClass) && !!collection.store && collection.store.application === owner.server.application
+              }
+          - name: timestamps
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Boolean
+  - name: NodeClassDiagram
+    instanceOf: Diagram:core.Diagram
+    type: Uml:ClassDiagram
+    subject: Node
+    nodes:
+      - name: AppApplication
+        instanceOf: Diagram:core.Node
+        element: Application:app.Application
+        x: 123
+        'y': 40
+        width: 200
+        height: 104
+      - name: HttpResource
+        instanceOf: Diagram:core.Node
+        element: Application:http.Resource
+        x: -390
+        'y': 922
+        width: 200
+        height: 104
+      - name: HttpEndpoint
+        instanceOf: Diagram:core.Node
+        element: Application:http.Endpoint
+        x: -150
+        'y': 874
+        width: 200
+        height: 152
+      - name: MongoCollection
+        instanceOf: Diagram:core.Node
+        element: Application:mongo.Collection
+        x: -117
+        'y': 366
+        width: 200
+        height: 72
+      - name: ExpressServer
+        instanceOf: Diagram:core.Node
+        element: Node:express.Server
+        x: 123
+        'y': 318
+        width: 200
+        height: 120
+      - name: ExpressRouter
+        instanceOf: Diagram:core.Node
+        element: Node:express.Router
+        x: 160
+        'y': 1220
+        width: 200
+        height: 104
+      - name: ServiceService
+        instanceOf: Diagram:core.Node
+        element: Node:service.Service
+        x: 90
+        'y': 901
+        width: 200
+        height: 72
+      - name: MongooseModel
+        instanceOf: Diagram:core.Node
+        element: Node:mongoose.Model
+        x: -75
+        'y': 612
+        width: 200
+        height: 88
+    links:
+      - name: ServerApplicationLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Server.application
+        points:
+          - 223
+          - 260
+          - 223
+          - 202
+        labelX: 0.897
+        labelY: 41
+      - name: ServerRoutersLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Server.routers
+        points:
+          - 273
+          - 488
+          - 320
+          - 488
+        labelX: 0.978
+        labelY: -26
+      - name: ServerServicesLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Server.services
+        points:
+          - 223
+          - 592
+          - 223
+          - 746
+        labelX: 0.961
+        labelY: -30
+      - name: ServerModelsLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Server.models
+        points:
+          - 173
+          - 488
+          - 59
+          - 488
+        labelX: 0.938
+        labelY: -23
+      - name: RouterResourceLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Router.resource
+        points:
+          - 200
+          - 1190
+          - -290
+          - 1190
+        labelX: 0.974
+        labelY: 30
+      - name: RouterEndpointsLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Router.endpoints
+        points:
+          - 240
+          - 1170
+          - -50
+          - 1170
+        labelX: 0.963
+        labelY: 34
+      - name: RouterServiceLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Router.service
+        points:
+          - 280
+          - 1150
+          - 190
+          - 1150
+        labelX: 0.947
+        labelY: 27
+      - name: ServiceModelsLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:service.Service.models
+        points:
+          - 157
+          - 844
+          - 25
+          - 844
+        labelX: 0.946
+        labelY: 23
+      - name: ModelCollectionLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:mongoose.Model.collection
+        points:
+          - -8
+          - 582
+          - -17
+          - 582
+        labelX: 0.901
+        labelY: 37
+      - name: endpointsLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Application:http.Resource.endpoints
+        hidden: true
+      - name: resourceLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Application:http.Endpoint.resource
+        hidden: true
+      - name: serverLink
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:express.Router.server
+        hidden: true
+      - name: serverLink2
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:service.Service.server
+        hidden: true
+      - name: serverLink3
+        instanceOf: Diagram:core.Link
+        mapping: Uml:ClassDiagram.relation
+        element: Node:mongoose.Model.server
+        hidden: true
+version: latest
+depends:
+  - Diagram
+  - Uml
+  - metaltura/application/Application@v1.0.0
