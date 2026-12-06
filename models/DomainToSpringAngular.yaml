@@ -820,8 +820,8 @@ depends:
   - Mapping
   - Diagram
   - Uml
-  - metaltura/domain/Domain@v2.0.1
-  - metaltura/application/Application@v2.0.1
-  - metaltura/application/DomainToApplication@v2.0.1
-  - metaltura/spring/Spring@v2.0.1
-  - metaltura/angular/Angular@v2.0.1
+  - metaltura/domain/Domain@v2.1.0
+  - metaltura/application/Application@v2.1.0
+  - metaltura/application/DomainToApplication@v2.1.0
+  - metaltura/spring/Spring@v2.1.0
+  - metaltura/angular/Angular@v2.1.0
