@@ -2824,7 +2824,7 @@ depends:
   - FileSystem
   - Diagram
   - Uml
-  - metaltura/application/Application@v2.0.1
-  - metaltura/application/ApplicationToCode@v2.0.1
-  - metaltura/node/Node@v2.0.1
-  - metaltura/react/React@v2.0.1
+  - metaltura/application/Application@v2.1.0
+  - metaltura/application/ApplicationToCode@v2.1.0
+  - metaltura/node/Node@v2.1.0
+  - metaltura/react/React@v2.1.0
