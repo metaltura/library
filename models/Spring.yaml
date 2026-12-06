@@ -488,4 +488,4 @@ version: latest
 depends:
   - Diagram
   - Uml
-  - metaltura/application/Application@v2.0.1
+  - metaltura/application/Application@v2.1.0
