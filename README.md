@@ -10,7 +10,7 @@ Le vocabulaire React, qui hérite de la partie « page unique » du métamodèle
 
 | Dépôt | Ce qu'il en emploie | Ligne `depends` |
 | --- | --- | --- |
-| `metaltura/application` | `Application`, que `React` désigne ou spécialise | `metaltura/application/Application@v2.0.1` |
+| `metaltura/application` | `Application`, que `React` désigne ou spécialise | `metaltura/application/Application@v2.1.0` |
 
 `Diagram` et `Uml` sont des modèles système de Metaltura : leur nom seul suffit.
 
@@ -20,10 +20,10 @@ Le vocabulaire React, qui hérite de la partie « page unique » du métamodèle
 
 ```yaml
 depends:
-  - metaltura/react/React@v2.0.1
+  - metaltura/react/React@v2.1.0
 ```
 
-Metaltura clone ce dépôt à l'étiquette `v2.0.1`, puis `metaltura/application` dont il dépend, et `metaltura/domain` que ce dernier nomme. Toute la librairie est à `v2.0.1` : Metaltura refuse qu'un même dépôt soit demandé à deux versions.
+Metaltura clone ce dépôt à l'étiquette `v2.1.0`, puis `metaltura/application` dont il dépend, et `metaltura/domain` que ce dernier nomme. Toute la librairie est à `v2.1.0` : Metaltura refuse qu'un même dépôt soit demandé à deux versions.
 
 ## D'où il vient
 
