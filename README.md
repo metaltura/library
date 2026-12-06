@@ -51,7 +51,7 @@ La pile de la plateforme Kogitec : les patrons qui écrivent, depuis un modèle 
 
 ## Passer à la nouvelle forme
 
-Un modèle produit par `v2.0.1` porte un module de l'ancienne forme : des boutons et une seule route. Le passage à la version qui écrit les routes et le menu se fait en deux gestes, par le serveur MCP de Metaltura, avant de pousser la branche :
+Un modèle produit par `v2.0.1` porte un module de l'ancienne forme : des boutons et une seule route. Le passage à `v2.1.0`, qui écrit les routes et le menu, se fait en deux gestes, par le serveur MCP de Metaltura, avant de pousser la branche :
 
 1. changer la ligne `depends` du modèle. Ce changement remappe déjà, mais le moteur reconnaît les éléments produits par leur seul nom : la route `Client` du document reprend l'enregistrement de l'ancien bouton `Client`. Le module reste mixte, l'onglet « Erreurs » montre `mixedForms`, et le journal du serveur des erreurs « apply failed » ;
 2. retirer **seulement** l'enregistrement du module dans `mappedElements` du mapping (`BoutiquePlatform:application.versPlateforme.boutique`). Dans la même passe, le moteur remplace le module par un module neuf de la nouvelle forme, et l'onglet « Erreurs » se vide.
@@ -62,8 +62,8 @@ Ne retirez jamais le module lui-même ensuite : ce second geste viserait le modu
 
 | Dépôt | Ce qu'il en emploie | Ligne `depends` |
 | --- | --- | --- |
-| `metaltura/domain` | `Domain`, que lit `DomainToPlatform` | `metaltura/domain/Domain@v2.0.1` |
-| `metaltura/application` | `DomainPattern` de `DomainToApplication`, qu'étendent `DomainToPlatform` et `EntitiesToPlatform`, et `CodePattern` d'`ApplicationToCode`, qu'étend `PlatformToCode` | `metaltura/application/DomainToApplication@v2.0.1`<br>`metaltura/application/ApplicationToCode@v2.0.1` |
+| `metaltura/domain` | `Domain`, que lit `DomainToPlatform` | `metaltura/domain/Domain@v2.1.0` |
+| `metaltura/application` | `DomainPattern` de `DomainToApplication`, qu'étendent `DomainToPlatform` et `EntitiesToPlatform`, et `CodePattern` d'`ApplicationToCode`, qu'étend `PlatformToCode` | `metaltura/application/DomainToApplication@v2.1.0`<br>`metaltura/application/ApplicationToCode@v2.1.0` |
 
 Ces modèles système de Metaltura s'écrivent par leur nom seul :
 
@@ -84,8 +84,8 @@ Un modèle qui branche la pile sur un modèle d'entités déjà dessinées écri
 
 ```yaml
 depends:
-  - metaltura/platform/EntitiesToPlatform@v2.0.1
-  - metaltura/platform/PlatformToCode@v2.0.1
+  - metaltura/platform/EntitiesToPlatform@v2.1.0
+  - metaltura/platform/PlatformToCode@v2.1.0
 ```
 
 C'est la liste de `BibliothequePlatform` dans `metaltura/examples`. Elle nomme en plus, par leur nom seul :
@@ -96,9 +96,9 @@ C'est la liste de `BibliothequePlatform` dans `metaltura/examples`. Elle nomme e
 - `PlatformComponents`, le catalogue des composantes que ses écrans posent ;
 - `FileSystem`.
 
-Un modèle qui part d'un domaine nomme `metaltura/platform/DomainToPlatform@v2.0.1` à la place d'`EntitiesToPlatform`, et `metaltura/application/DomainToApplication@v2.0.1` en plus, comme `BoutiquePlatform`.
+Un modèle qui part d'un domaine nomme `metaltura/platform/DomainToPlatform@v2.1.0` à la place d'`EntitiesToPlatform`, et `metaltura/application/DomainToApplication@v2.1.0` en plus, comme `BoutiquePlatform`.
 
-Metaltura clone chaque dépôt nommé à l'étiquette `v2.0.1`. Toute la librairie est à `v2.0.1` : Metaltura refuse qu'un même dépôt soit demandé à deux versions.
+Metaltura clone chaque dépôt nommé à l'étiquette `v2.1.0`. Toute la librairie est à `v2.1.0` : Metaltura refuse qu'un même dépôt soit demandé à deux versions.
 
 ## D'où il vient
 

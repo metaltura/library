@@ -2576,4 +2576,4 @@ depends:
   - Platform
   - Diagram
   - Uml
-  - metaltura/application/ApplicationToCode@v2.0.1
+  - metaltura/application/ApplicationToCode@v2.1.0

@@ -1299,4 +1299,4 @@ depends:
   - Platform
   - Diagram
   - Uml
-  - metaltura/application/DomainToApplication@v2.0.1
+  - metaltura/application/DomainToApplication@v2.1.0
