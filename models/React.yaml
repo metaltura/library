@@ -71,4 +71,4 @@ version: latest
 depends:
   - Diagram
   - Uml
-  - metaltura/application/Application@v2.1.0
+  - Application

@@ -1,28 +1,225 @@
-# metaltura/domain
+# metaltura/library
 
-Le métamodèle de domaine de la librairie metaltura : ce qu'on décrit d'un métier avant de choisir une technologie. Les patrons des autres dépôts partent d'un modèle de domaine pour écrire une application.
+La bibliothèque metaltura : les quinze modèles de patrons qui écrivent une application depuis un modèle de domaine, puis son code. Ils sont dans un seul dépôt, à une seule version : un dépôt qui les emploie déclare ce dépôt une seule fois et nomme chaque modèle par son seul nom.
 
-## Ce qu'il contient
+Il y a trois piles :
+
+- Node + Express + React ;
+- Spring Boot + Angular ;
+- la plateforme Kogitec.
+
+`metaltura/examples` montre chacune branchée sur un exemple.
+
+## Les modèles
+
+Tous sont à plat dans `models/`, un fichier par modèle.
+
+| Modèle | Ce qu'il est | Modèles de la bibliothèque qu'il nomme |
+| --- | --- | --- |
+| `Domain` | le métamodèle de domaine | aucun |
+| `Application` | le métamodèle d'application | aucun |
+| `DomainToApplication` | les patrons communs du domaine vers l'application | `Application`<br>`Domain` |
+| `ApplicationToCode` | les patrons de génération communs | `Application` |
+| `Node` | le vocabulaire d'un serveur Node + Express | `Application` |
+| `React` | le vocabulaire React | `Application` |
+| `Spring` | le vocabulaire Spring Boot | `Application` |
+| `Angular` | le vocabulaire Angular | `Application` |
+| `DomainToNodeReact` | la pile Node + React, du domaine vers l'application | `Domain`<br>`Application`<br>`DomainToApplication`<br>`Node`<br>`React` |
+| `NodeReactToCode` | la pile Node + React, le code | `Application`<br>`ApplicationToCode`<br>`Node`<br>`React` |
+| `DomainToSpringAngular` | la pile Spring + Angular, du domaine vers l'application | `Domain`<br>`Application`<br>`DomainToApplication`<br>`Spring`<br>`Angular` |
+| `SpringAngularToCode` | la pile Spring + Angular, le code | `Application`<br>`ApplicationToCode`<br>`Spring`<br>`Angular` |
+| `EntitiesToPlatform` | la pile de la plateforme, depuis des entités déjà dessinées | `DomainToApplication` |
+| `DomainToPlatform` | la pile de la plateforme, depuis un domaine | `EntitiesToPlatform`<br>`Domain`<br>`DomainToApplication` |
+| `PlatformToCode` | la pile de la plateforme, le code | `ApplicationToCode` |
+
+Un modèle de la bibliothèque nomme un autre modèle de la bibliothèque par son seul nom : il le trouve dans son propre dépôt. Les modèles système de Metaltura s'écrivent aussi par leur nom seul :
+
+- `Mapping` ;
+- `FileSystem` ;
+- `Diagram` ;
+- `Uml` ;
+- `Platform` et `PlatformComponents`, pour les trois modèles de la pile de la plateforme.
+
+Le dépôt ne déclare aucun autre dépôt : il n'a pas de `repository.yaml`.
+
+## Le domaine
 
 - `models/Domain.yaml` — le métamodèle de domaine (PLAT-76) : Entity · Field · EntityRelation · Invariant · Lifecycle · State · Transition · Service · Operation · Process · Step · Branch. Une Entity est un `Core:Type` · ses Field et ses EntityRelation sont des `Core:Feature` (PLAT-231) : le code d'une opération voit les champs et les relations d'une entité. Une EntityRelation nomme l'entité visée par `type`. `extends` est une relation d'héritage pour la plateforme (`supertype` · PLAT-254) : le type d'une entité reçoit aussi les champs et les relations de ses ancêtres · `commande.numero` vient de `Document`. Son diagramme de classes est `DomainClassDiagram`.
 
 Un diagramme est un élément du modèle qu'il montre. Il est rangé à la racine du modèle, ou dans le paquet qu'il décrit quand il en décrit un seul.
 
-## Ce dont il dépend
+## L'application et ce que les piles partagent
 
-D'aucun autre dépôt de la librairie. `Domain` ne nomme que `Diagram` et `Uml`, des modèles système de Metaltura : leur nom seul suffit.
+Les vocabulaires d'une technologie spécialisent le métamodèle d'application, et les trois piles emploient ses patrons. Il y a deux sortes de patrons :
+
+- ceux qui écrivent une application à partir d'un modèle de domaine (`DomainTo…`) ;
+- ceux qui écrivent le code d'une application, fichier par fichier, dans un dossier système (`…ToCode`).
+
+Un patron est une classe qui étend `Mapping:Mapper` et porte son code dans sa fonction `map`. Chaque patron a une instance prête à l'emploi du même nom en minuscule (`entityToTable`). Le patron de tête d'une pile est celui qu'on branche par un Mapping : il appelle les autres.
+
+- `models/Application.yaml` — le métamodèle d'application (PLAT-77) : un tronc abstrait (app · data) et des spécialisations par technologie de stockage (sql · mongo) · l'API HTTP (http) · l'interface (ui) · et la partie commune aux cadres d'interface web à page unique (spa · PLAT-308) : une interface de cadre (spa.Frontend) est une interface de ui qui porte en plus ses composants · ses routes et ses services. Un composant ne porte que ce qui change d'une application à l'autre et contient ses enfants : le cadre commun (Layout) · la barre de navigation (Navbar · un titre et une couleur) · le composant de page (PageComponent) · le tableau (Table) · la fiche (Detail) · le formulaire (Form). Une route (spa.Route) mène à un composant de page · un service (spa.ApiService) appelle une ressource de l'API. Ce paquet est abstrait : React et Angular le spécialisent. Un champ de page qui désigne un élément d'une autre ressource (le `clientId` d'une commande) nomme cette ressource par `resource` (ui.Field · PLAT-81) : un générateur peut en faire une liste de choix. Chacun de ses sept paquets (`app`, `data`, `sql`, `mongo`, `http`, `ui`, `spa`) porte son diagramme de classes. Une application désigne ses interfaces sans les contenir (`frontends`) : une interface est rangée à part et désigne son application par `application`.
+- `models/DomainToApplication.yaml` — les patrons communs du domaine vers l'application (PLAT-79), en quatre paquets :
+  - `app` : les bases communes.
+    - `DomainPattern`, la base de tous les patrons, porte les fonctions utilitaires : les entités d'un modèle, les champs hérités, le nom d'un champ de référence, et le nom de l'application qu'un domaine donne (`applicationNameOf` : le nom du domaine sans le suffixe `Domain`, `BoutiqueDomain` donne `Boutique`).
+    - `DomainToStack`, la base des patrons de tête, porte l'option `audit`.
+    - `StackApplication` produit l'Application d'une pile sans connaître aucune pile. Chaque instance, rangée dans les patrons de sa pile, lui donne ce qui est propre à la pile : la classe de la base (`database`), le patron de l'enregistrement d'une entité (`record`), celui des tables de jointure (`joinTables`), la classe de l'interface (`frontend`), le patron de son service (`service`), et le paquet où le patron de tête range l'interface (`frontendPackage`).
+  - `http` : l'API, une ressource par entité.
+  - `ui` : les pages et le menu. Le patron de tête pose sur chaque champ de relation d'une page la ressource qu'il désigne (`resource`).
+  - `spa` : le cadre, les composants de page et les routes.
+
+  Son diagramme `PatternsClassDiagram` montre la hiérarchie de `Mapping:Mapper` aux bases et les patrons de ces quatre paquets.
+- `models/ApplicationToCode.yaml` — les patrons de génération communs (PLAT-80, PLAT-81, PLAT-82), dans le paquet `code` :
+  - `CodePattern`, la base de tous les patrons de génération, porte les fonctions partagées : les formes d'un nom (`pascalOf` · `camelOf` · `kebabOf`), le nom encodé d'un fichier (`Commande__java`), les types Java, Mongoose et TypeScript d'un champ, l'opération d'un point d'entrée, le chemin d'une ressource, le client d'API d'une interface pour une ressource et le champ qui nomme un élément dans une liste de choix.
+  - `resourceToPayloadTypes` écrit les types des charges utiles d'une ressource : les interfaces React et Angular l'empruntent toutes deux.
+
+  Un patron de génération écrit dans un dossier système du modèle FileSystem, que la plateforme écrit sur disque sous `code/<rootPath>/`. Son diagramme `CodePatternsClassDiagram` montre `CodePattern` et `resourceToPayloadTypes`.
+
+## Les vocabulaires d'une technologie
+
+- `models/Node.yaml` — le vocabulaire d'un serveur Node + Express (PLAT-307), à côté d'Application qu'il ne change pas : un serveur Express (express.Server) réalise une Application · un routeur (express.Router) expose une ressource de l'API et sert les points d'entrée qu'il liste · un service (service.Service) utilise des modèles Mongoose · un modèle Mongoose (mongoose.Model) lit et écrit une collection Mongo. Il désigne les éléments d'Application sans les recopier · et ses listes de choix ne proposent que ceux de l'Application du serveur. Le code produit est en TypeScript. Son diagramme de classes montre aussi les classes d'Application qu'il désigne.
+- `models/React.yaml` — le vocabulaire React (PLAT-308), qui hérite du paquet spa d'Application sans le changer : une interface React (Frontend) et son client d'API (ApiClient). Une interface React ne range que des clients d'API React : un service Angular y est signalé (`reactServicesOnly`).
+- `models/Spring.yaml` — le vocabulaire Spring Boot (PLAT-306), à côté d'Application qu'il ne change pas : un contexte (boot.Context) réalise une Application avec son paquet Java · un controller (web.Controller) expose une ressource de l'API · sert les points d'entrée qu'il liste et appelle un service · un service (service.Service) utilise des repositories · un repository (jpa.Repository) gère une entité JPA · une entité JPA (jpa.Entity) est liée à une table SQL et décrit chacun de ses attributs : un attribut simple (jpa.Field) désigne sa colonne · une association ManyToOne sa clé étrangère et l'entité visée · une association OneToMany la ManyToOne qui porte le lien. Rien ne se déduit d'un nom. Ses listes de choix ne proposent que les éléments de l'Application du contexte · de son contexte ou de la table de l'entité. Son diagramme de classes montre aussi les classes d'Application qu'il désigne.
+- `models/Angular.yaml` — le vocabulaire Angular (PLAT-308), de la même forme que celui de React : une interface Angular (Frontend) et son service (Service). Un client d'API React y est signalé (`angularServicesOnly`). Les composants sont ceux de spa : le générateur tire du nom le sélecteur et les fichiers d'un composant Angular autonome.
+
+Ils désignent les éléments d'`Application` ou en héritent, sans le changer.
+
+## La pile Node + Express + React
+
+Les patrons qui écrivent, depuis un modèle de domaine, une application avec un serveur Node et une interface React, puis son code. Un modèle qui branche ces patrons sur un domaine obtient un projet npm qui démarre par `npm install` puis `npm start`.
+
+- `models/DomainToNodeReact.yaml` — les patrons de la pile, du domaine vers l'application, en trois paquets :
+  - `mongo` : les collections, leurs champs et leurs références ;
+  - `node` : les modèles Mongoose, les services, les routeurs, les deux instances de `StackApplication` de la pile (`nodeApplication` et `nodeAuditedApplication`) et le patron de tête `domainToNode`. Il produit trois racines dans la cible de son Mapping : l'Application, le paquet `node` avec le serveur Express et le paquet `react` avec l'interface React ;
+  - `react` : le client d'API React.
+- `models/NodeReactToCode.yaml` — les patrons de génération de la pile, en deux paquets :
+  - `node` : `NodePattern`, la base des patrons qui lisent un routeur ou un service Node (ce que sert un routeur, son modèle, le nom d'une fonction de service), puis le projet TypeScript (`package.json` · `tsconfig.json` · `src/index.ts`, qui répond 400 avec la raison de chaque champ en erreur quand Mongoose refuse un enregistrement), un modèle Mongoose, un service et un routeur par élément du serveur, les types des charges utiles, et le patron de tête `nodeToCode`.
+  - `react` : le projet Vite + React + TypeScript d'une interface React (`package.json` · `tsconfig.json` · `vite.config.ts` qui renvoie le chemin de base de l'API vers l'adresse du serveur · `index.html` · `src/main.tsx` · `src/App.tsx` avec une route par route de l'interface), le cadre (la barre de navigation avec le titre et la couleur de la Navbar · un lien par entrée de menu), un fichier par composant de page (un tableau, une fiche avec son bouton « Delete » ou un formulaire avec un contrôle par champ · la liste déroulante d'un champ de relation remplie par la ressource qu'il nomme), un client d'API par service (une fonction par point d'entrée servi), les types des charges utiles par `resourceToPayloadTypes` d'`ApplicationToCode`, et le patron de tête `reactToCode` (option `apiUrl` : l'adresse du serveur · `http://localhost:3000` par défaut). Une page dont le client d'API ne sert pas l'opération qu'elle demande affiche « Not available ». Le patron de tête de pile `nodeReactToCode` part d'un serveur Node et écrit un seul projet : une racine npm workspaces (`package.json` · `README.md` · `.gitignore`), le serveur sous `server/` par `nodeToCode` et le client de l'interface React de la même application sous `client/` par `reactToCode` ; `npm install` puis `npm start` à la racine démarrent les deux.
+
+`metaltura/examples` montre la pile branchée sur le domaine d'une boutique (`BoutiqueNodeReact`).
+
+## La pile Spring Boot + Angular
+
+Les patrons qui écrivent, depuis un modèle de domaine, une application avec un serveur Spring et une interface Angular, puis son code. Un modèle qui branche ces patrons sur un domaine obtient un projet Maven et un projet Angular qui se lancent comme des projets ordinaires de leur pile.
+
+- `models/DomainToSpringAngular.yaml` — les patrons de la pile, du domaine vers l'application, en trois paquets :
+  - `sql` : les tables, leurs colonnes, leurs clés étrangères et les tables de jointure ;
+  - `spring` : les entités JPA, les repositories, les services, les controllers, les deux instances de `StackApplication` de la pile (`springApplication` et `springAuditedApplication`) et le patron de tête `domainToSpring`. Il produit trois racines dans la cible de son Mapping : l'Application, le paquet `spring` avec le contexte Spring et le paquet `angular` avec l'interface Angular ;
+  - `angular` : le service Angular.
+- `models/SpringAngularToCode.yaml` — les patrons de génération de la pile, en deux paquets :
+  - `spring` : `SpringPattern`, la base des patrons qui lisent un controller, un service ou un repository Spring (ce que sert un controller, son repository, le nom d'une méthode de service, le type de la clé), puis le projet Maven (`pom.xml` · `application.properties` · la classe d'application), une entité JPA, un repository, un service et un controller par bean, un record par charge utile, le schéma de la base (`schema.sql` par `contextToSchema` : une table par table du modèle SQL dans l'ordre des clés étrangères, que Spring joue au démarrage et qu'Hibernate vérifie), le gestionnaire d'erreurs (`config/ApiExceptionHandler.java` : 400 avec la raison de chaque champ en erreur comme le serveur Node, 409 quand la base refuse une suppression), le JSON écrit comme celui du serveur Node (`config/JsonConfig.java` : dates ISO avec leurs millisecondes, valeur absente omise, nombre entier sans décimale), et le patron de tête `springToCode`.
+  - `angular` : le projet Angular 22 d'une interface Angular (`package.json` · `angular.json` · `tsconfig.json` · `proxy.conf.json` qui renvoie le chemin de base de l'API vers l'adresse du serveur · `src/index.html` · `src/main.ts` · `src/app/app.config.ts` · `src/app/app.routes.ts` avec une route par route de l'interface), le composant racine (la barre de navigation avec le titre et la couleur de la Navbar · un lien par entrée de menu), un composant autonome par composant de page (un tableau, une fiche avec son bouton « Delete » ou un formulaire piloté par le gabarit · la liste déroulante d'un champ de relation remplie par la ressource qu'il nomme), un service injectable par service (une méthode par point d'entrée servi), les types des charges utiles par `resourceToPayloadTypes` d'`ApplicationToCode`, et le patron de tête `angularToCode` (option `apiUrl` : l'adresse du serveur · `http://localhost:8080` par défaut). Une page dont le service ne sert pas l'opération qu'elle demande affiche « Not available ». Le patron de tête de pile `springAngularToCode` part d'un contexte Spring et écrit un seul projet : une racine (`README.md` · `.gitignore` · `docker-compose.yml` de MariaDB), le serveur sous `server/` par `springToCode` et le client de l'interface Angular de la même application sous `client/` par `angularToCode` ; chaque projet se lance comme un projet ordinaire de sa pile.
+
+`metaltura/examples` montre la pile branchée sur le domaine d'une boutique (`BoutiqueSpringAngular`).
+
+## La pile de la plateforme Kogitec
+
+Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités déjà dessinées, une application de la plateforme, puis son projet npm sur les paquets `@kogitec/*` publiés. Contrairement aux deux autres piles, elle écrit directement dans le modèle `Platform` sans passer par une Application.
+
+- `models/DomainToPlatform.yaml` — la pile depuis un domaine (PLAT-720), dans le paquet `platform`. Le patron de tête `domainToPlatform` produit une entité modélisée par entité du domaine (`Platform:Entity`, qui hérite de `Platform:Doc` : un document rangé dans Mongo, avec une copie des champs de ses parents et ses relations, dont l'opposée est recopiée), puis le module du domaine, son menu et son application (PLAT-1324). Le module porte deux routes par entité qui a un écran : la route de sa liste (`Clients`, à l'adresse `/boutique/clients`) et la route d'un document (`Client`, à l'adresse `/boutique/client/<clé>`), écrites par `entityToScreen`. Le menu a une entrée par entité (`ClientMenu`) qui ouvre sa liste. L'application (`BoutiqueApplication`) nomme le module, sans route d'accueil. Chaque entité qui a un écran reçoit aussi, à la racine du modèle produit, sa liste, son écran et sa publication (PLAT-1046) ; la page de chacune de ses routes est une `Page` qui tient le document choisi et pose une carte de son écran. Sur la route d'un document, le document choisi est calculé d'après la clé de l'adresse, puis un clic dans la liste en choisit un autre sans changer l'adresse. Le modèle produit dépend de `PlatformComponents`, le catalogue des composantes que ces écrans posent. Le patron de tête est la classe `DomainToPlatformStack`, et son instance `domainToPlatform`. Le module, ses routes, son menu, l'application et l'écran de chaque entité sont écrits par les fonctions de `EntitiesToPlatform:platform.ScreenPattern` (PLAT-1459) : une correction de l'écran vaut pour les deux patrons.
+- `models/EntitiesToPlatform.yaml` — le patron d'un modèle d'entités déjà dessinées (PLAT-1459), dans le paquet `platform`. Le patron de tête `entitiesToPlatform` se branche sur un modèle ou un package dont les éléments sont des entités de la plateforme (`Platform:Entity`). Il n'écrit aucune entité : il écrit dans la cible de son Mapping le module de la source et son application (`BibliothequeApplication`), et rien d'autre.
+  - Le module porte le nom de la source en minuscules (`bibliotheque`) et son titre est ce nom mis en mots.
+  - Chaque document de la source, packages compris et dans l'ordre de lecture, a la route de sa liste (`Livres`, à l'adresse `/bibliotheque/livres`), la route d'un document (`Livre`, à l'adresse `/bibliotheque/livre/<clé>`) et une entrée du menu (`LivreMenu`). Sa liste, son écran et sa publication sont écrits dans la cible comme pour un domaine, et la page de sa route pose l'écran. Ils nomment l'entité là où elle est dessinée (`Bibliotheque:Livre`).
+  - Un document est une entité dont la chaîne `extends` atteint `Platform:Doc`. Une entité qui n'en est pas un n'a ni route ni écran, et le journal du serveur le dit avec son chemin (« Bibliotheque:Adresse: not a document, no screen »). Une seconde entité du même nom est sautée, et une source sans document n'écrit rien : le journal le dit aussi.
+  - Une entité dont la liste, l'écran ou la publication prendrait un nom déjà pris n'a ni écran, ni route, ni entrée du menu, et le journal du serveur le dit (« Bibliotheque:Auteur: the name AuteurScreen is already taken, no screen »). De même pour ses deux routes et son entrée du menu, quand une entité qui la précède a déjà pris l'un de ces noms : une entité `Clients` après `Client` n'a pas d'écran.
+  - Le modèle cible dépend du modèle source et de `PlatformComponents` : sans ces dépendances, l'onglet « Erreurs » signale l'écran qui nomme une entité ou une composante introuvable.
+
+  La classe abstraite `ScreenPattern` porte les fonctions que les deux patrons partagent :
+
+  - `isDocument` ;
+  - `screenOf` : la route de la liste d'une entité, sans adresse écrite ;
+  - `documentRouteOf` : la route d'un document, son paramètre et le document choisi d'après la clé ;
+  - `moduleOf` : le module, ses routes et son menu ;
+  - `applicationOf` : l'application qui nomme le module ;
+  - `targetOf` : le document au bout d'un lien, l'entité elle-même ou celle de ce nom parmi les entités gardées ;
+  - `labelFieldOf` : le champ qui nomme un document, par la règle de la plateforme (le premier texte simple, sinon `_id`) ;
+  - `screenCompositionsOf` : la liste (`<Entité>List`) et l'écran (`<Entité>Screen`) d'une entité, sur le patron d'`EssaiClients` de PLAT-1009 et la mise en page de PLAT-1046 ;
+  - `publicationOf` : la publication (`<Entité>Publication`) que l'écran demande, avec le document de chaque lien vers un seul document ;
+  - `screenedOf` : les entités qui ont un écran, celles dont aucun de ces trois noms, ni ceux de leurs deux routes et de leur entrée du menu, n'est déjà pris.
+
+  `isDocument` prend une entité ; `screenOf`, `documentRouteOf`, `moduleOf` et `applicationOf` prennent des noms et des chemins. `DomainToPlatform` s'en sert pour un domaine. Son diagramme `PatternsClassDiagram` montre `ScreenPattern` et les deux patrons du paquet.
+- `models/PlatformToCode.yaml` — le patron de génération de la pile, dans le paquet `platform` : le projet npm d'une application plateforme (PLAT-721), sur les paquets `@kogitec/*` publiés. Le patron de tête `platformToCode` part du modèle ou du package qu'écrit `domainToPlatform` ou `entitiesToPlatform` et rend un seul projet, de la forme de l'app minimale de la plateforme : sa configuration (`package.json` · `tsconfig.json` · `vite.config.ts` · `.npmrc` · `index.html` · `README.md`), un schéma `docSchema` par entité que l'application emploie (`src/common/entities.ts`) : celles du modèle, puis celles que les écrans nomment dans un autre modèle, puis celles que visent leurs relations, celles qu'elles héritent des entités qu'elles étendent comprises (PLAT-1459), les textes traduits du modèle en français et en anglais (`src/common/i18n.ts`), un fichier par module et la page de chaque route qui tient le document choisi et pose l'écran de son entité, un fichier par composition que ses pages posent, directement ou par une autre composition (`src/client/ClientList.tsx` et `src/client/ClientScreen.tsx` pour la Boutique), ce que ces fichiers partagent (`src/client/values.tsx`), et le serveur de la plateforme, qui sert l'interface, les documents de chaque schéma et chaque publication que les écrans demandent (`src/server/publications.ts`). Le code est écrit sur les composantes publiées de la plateforme : `Page`, `Row`, `Table`, `SchemaForm`, `DocFieldControl`.
+
+  Un module de la nouvelle forme, avec des routes et un menu (PLAT-1322), suit le contrat des routes de `@kogitec/core` (PLAT-1156, PLAT-1324) :
+
+  - chaque route est une constante exportée par `defineRoute` : son nom, son titre traduit, ses paramètres typés (`'string'`, `'number'`, ou `{ type, optional: true }`) et sa page. Une route enfant se déclare sous sa parente. Aucune adresse n'est écrite, sauf le `path` qu'une personne a écrit sur une route dessinée à la main ;
+  - la page d'une route est une composante `<Route>Page` qui reçoit les paramètres de sa route et de ses parentes, et ses expressions les lisent par leur nom ;
+  - le module est écrit par `defineModule`, et chaque entrée du menu par `menuItem`, avec son titre, son icône et ses arguments. Une entrée vers une route à paramètre obligatoire sans ses arguments ne compile pas ;
+  - un état calculé qu'une action écrit aussi garde la valeur de l'action jusqu'à ce que le calcul rende un autre contenu, comme dans Metaltura ;
+  - quand le modèle porte une application (`Platform:Application`), `src/client/main.tsx` prend son titre, son logo, ses modules dans son ordre et sa route d'accueil.
+
+  Un module encore dessiné avec des boutons et une seule route s'écrit comme avant (`ModuleProps`). Un élément qu'il ne sait pas écrire est sauté, et le journal du serveur le dit avec son chemin. Chaque projet porte un `Dockerfile` et un `.dockerignore` qui le construisent en image Docker (PLAT-1461).
+
+  Le schéma d'une entité est celui que la plateforme construit au vol pour la même entité (PLAT-1460) :
+
+  - un document qui nomme sa table (`table`) est gardé dans PostgreSQL : son schéma porte `storage: 'postgres'`, la table, la colonne de sa clé (`keyColumn`) quand il la nomme, et la colonne de chaque champ et de chaque lien dès qu'elle diffère de la clé du champ dans le schéma (`date_depart` est gardé sous `dateDepart` et lu dans la colonne `date_depart`). La table ne s'hérite pas, une colonne si ;
+  - un document sans table reste dans MongoDB : son schéma ne change pas ;
+  - les six sortes d'une base existante deviennent `long()`, `decimal({ scale })`, `localDate()`, `dateTime()`, `time()` et `json()` ;
+  - les droits que l'entité déclare (`readRoles`… `deleteRoles`), ou la première de ses ancêtres qui en déclare, deviennent son `access`.
+
+  Quand une entité nomme sa table, le `README.md` du projet produit gagne la section « An existing PostgreSQL base » : les tables, `POSTGRES_URL` et `POSTGRES_PUBLICATION`, les droits du compte de la base et le réglage qui fait voir en direct ce que d'autres applications écrivent.
+
+`metaltura/examples` montre la pile sur le domaine d'une boutique (`BoutiquePlatform`), sur un modèle d'entités déjà dessinées (`BibliothequePlatform`) et sur une table PostgreSQL existante (`TrajetsPlatform`).
+
+### Passer à la nouvelle forme
+
+Un modèle produit par `v2.0.1` porte un module de l'ancienne forme : des boutons et une seule route. Le passage à `v2.1.0`, qui écrit les routes et le menu, se fait en deux gestes, par le serveur MCP de Metaltura, avant de pousser la branche :
+
+1. changer la ligne `depends` du modèle. Ce changement remappe déjà, mais le moteur reconnaît les éléments produits par leur seul nom : la route `Client` du document reprend l'enregistrement de l'ancien bouton `Client`. Le module reste mixte, l'onglet « Erreurs » montre `mixedForms`, et le journal du serveur des erreurs « apply failed » ;
+2. retirer **seulement** l'enregistrement du module dans `mappedElements` du mapping (`BoutiquePlatform:application.versPlateforme.boutique`). Dans la même passe, le moteur remplace le module par un module neuf de la nouvelle forme, et l'onglet « Erreurs » se vide.
+
+Ne retirez jamais le module lui-même ensuite : ce second geste viserait le module neuf, et le modèle produit n'aurait plus de module. Les retouches faites à la main dans l'ancien module sont perdues, comme toute retouche d'un élément produit.
 
 ## L'utiliser depuis un autre dépôt
 
-Un modèle qui instancie le domaine ou un patron qui le lit écrit dans sa liste `depends` :
+1. Déclarer la bibliothèque une seule fois, dans le `repository.yaml` à la racine du dépôt, à l'étiquette voulue :
 
-```yaml
-depends:
-  - metaltura/domain/Domain@v2.1.0
-```
+   ```yaml
+   name: <le nom du dépôt>
+   instanceOf: Core:Repository
+   dependencies:
+     - name: library
+       instanceOf: Core:Dependency
+       provider: github
+       owner: metaltura
+       repository: library
+       version: v3.0.0
+   ```
 
-Metaltura clone ce dépôt à l'étiquette `v2.1.0` à l'ouverture de l'espace de travail. Toute la librairie est à `v2.1.0` : Metaltura refuse qu'un même dépôt soit demandé à deux versions.
+2. Nommer dans la liste `depends` de chaque modèle les modèles de la bibliothèque qu'il emploie, par leur seul nom. Exemple : `BoutiqueNodeReact` de `metaltura/examples` branche la pile Node + React sur le domaine d'une boutique :
+
+   ```yaml
+   depends:
+     - Mapping
+     - BoutiqueDomain
+     - FileSystem
+     - Application
+     - Node
+     - React
+     - DomainToApplication
+     - DomainToNodeReact
+     - NodeReactToCode
+   ```
+
+   Un modèle qui branche la pile de la plateforme sur des entités déjà dessinées nomme `EntitiesToPlatform` et `PlatformToCode`, avec `Platform` et `PlatformComponents`, comme `BibliothequePlatform`. Depuis un domaine il nomme `DomainToPlatform` à la place d'`EntitiesToPlatform`, et `DomainToApplication` en plus, comme `BoutiquePlatform`.
+
+Metaltura clone ce dépôt à l'étiquette déclarée à l'ouverture de l'espace de travail. Seuls les modèles qu'un modèle de l'espace atteint par sa liste `depends` sont chargés : un modèle qui ne nomme que `EntitiesToPlatform` et `PlatformToCode` charge six modèles de la bibliothèque, pas quinze.
+
+Changer de version, c'est changer la ligne `version` du `repository.yaml` : aucune liste `depends` ne nomme la version.
 
 ## D'où il vient
 
-Ce dépôt vient du dépôt privé `Kogitec/simple-mda`, `main` à `96a1a75` (PLAT-1461), rangé par sujet par PLAT-1498 en un seul commit. L'historique de ses fichiers reste dans `simple-mda`, archivé.
+Ce dépôt réunit les neuf dépôts de la bibliothèque, archivés depuis, avec leur historique :
+
+- `metaltura/domain` ;
+- `metaltura/application` ;
+- `metaltura/node` ;
+- `metaltura/react` ;
+- `metaltura/spring` ;
+- `metaltura/angular` ;
+- `metaltura/node-react` ;
+- `metaltura/spring-angular` ;
+- `metaltura/platform`.
+
+Leurs quinze modèles sont ceux de leur étiquette `v2.1.0`, à leurs lignes de dépendance près, devenues des noms (PLAT-1780). Un dépôt qui nomme encore un ancien dépôt à une de ses étiquettes, `v1.0.0` à `v2.1.0`, continue de s'ouvrir : un dépôt archivé reste public et se clone.
+
+Les neuf dépôts venaient du dépôt privé `Kogitec/simple-mda`, `main` à `96a1a75` (PLAT-1461), rangé par sujet par PLAT-1498. L'historique d'avant le 9 novembre 2026 reste dans `simple-mda`, archivé.
