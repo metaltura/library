@@ -1386,4 +1386,4 @@ depends:
   - Application
   - Diagram
   - Uml
-  - metaltura/domain/Domain@v2.1.0
+  - Domain

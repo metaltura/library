@@ -1,0 +1,7 @@
+name: library
+instanceOf: Core:Repository
+dependencies:
+  - name: platform
+    instanceOf: Core:Dependency
+    provider: platform
+    version: 2.0.0

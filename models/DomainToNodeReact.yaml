@@ -535,8 +535,8 @@ depends:
   - Mapping
   - Diagram
   - Uml
-  - metaltura/domain/Domain@v2.1.0
-  - metaltura/application/Application@v2.1.0
-  - metaltura/application/DomainToApplication@v2.1.0
-  - metaltura/node/Node@v2.1.0
-  - metaltura/react/React@v2.1.0
+  - Domain
+  - Application
+  - DomainToApplication
+  - Node
+  - React
