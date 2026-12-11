@@ -1,0 +1,2579 @@
+name: PlatformToCode
+instanceOf: Core:Model
+elements:
+  - name: platform
+    instanceOf: Core:Package
+    elements:
+      - name: PlatformToProject
+        instanceOf: Core:Class
+        icon: mui:Hub
+        extends:
+          - ApplicationToCode:code.CodePattern
+        properties:
+          - name: map
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: source
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Container
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: FileSystem:Entry
+            code: >
+              import { Folder, HtmlFile, MarkdownFile, TextFile, TypeScriptFile
+              } from 'FileSystem'
+
+
+              /**
+               * PlatformToProject — the project of a platform application (PLAT-721).
+               * Branched on the model a platform application lives in (the one the
+               * Mapping of DomainToPlatform fills, PLAT-720), it writes a single npm
+               * project on the published @kogitec/* packages, in the form of the
+               * minimal app of the platform (PLAT-707):
+               * - its configuration: `package.json`, `tsconfig.json`,
+               *   `vite.config.ts`, `.npmrc`, `.gitignore`, `index.html`;
+               * - `src/common/entities.ts`: one schema per entity the application
+               *   employs, those its screens name in another model included
+               *   (`entitiesOf`, PLAT-1459 C1), written with the declarative API
+               *   (`docSchema`), and its type. Its meta says what the platform says of
+               *   the same entity (PLAT-1460): the rights it declares (`access`) and, for
+               *   a document that names its table, the PostgreSQL storage, the table,
+               *   the key and the columns (`storage`, `sql`);
+               * - `src/server/main.ts`: the server of the platform, which serves the
+               *   documents of every schema the entities declare;
+               * - `src/server/publications.ts`, when a screen subscribes to one: each
+               *   publication the screens subscribe to, served as the platform serves a
+               *   modelled publication (`publicationsFileOf`, G5 and Q9 of PLAT-1046);
+               * - `src/common/i18n.ts`: the translated texts of the model, in French
+               *   and in English, under the namespace of the application;
+               * - `src/client/main.tsx`: the application and its modules — those the
+               *   `Platform:Application` of the model names, its logo and its home route
+               *   when it holds one (G5 of PLAT-1324);
+               * - `src/client/<Module>.tsx`: one file per module. A module of the new form
+               *   (routes and a menu, PLAT-1322) follows the contract of PLAT-1156: one
+               *   route per `defineRoute`, the module by `defineModule`, each entry by
+               *   `menuItem`, and the page of each route a component that receives its
+               *   parameters (`newModuleOf`, G1 to G3 of PLAT-1324). A module of the old
+               *   form keeps its buttons and its routes (`ModuleProps`, G6), each page as
+               *   JSX (`jsxOf`), and a page that holds a state as a component of the file
+               *   (`pageOf`, G3 of PLAT-1046);
+               * - `src/client/<Composition>.tsx`: one component per composition its
+               *   pages place (PLAT-950), directly or through another composition, its
+               *   properties as props, which holds its states and computes its values
+               *   from the expressions of the model (`heldOf`, G1 and G2 of PLAT-1046);
+               * - `src/client/values.tsx`, when a component uses it: what they share to
+               *   show the values of the model as the platform does;
+               * - `README.md`: how to run the project on a computer, and how to point
+               *   it at an existing PostgreSQL base when an entity names its table
+               *   (`tablesOf`, PLAT-1460);
+               * - `Dockerfile` and `.dockerignore`: the image of the project (PLAT-1461),
+               *   the same text for every application. The token that reads the
+               *   @kogitec/* packages is a BuildKit secret, read by the install only.
+               * An element it cannot write is skipped and the server log says so,
+               * with its path: the rest is written.
+               */
+              export default function (source) {
+                const model: any = source
+                const modules: any[] = this.modulesOf(model)
+                if (modules.length === 0) log.warning(`${model.name}: no module, the menu is empty`)
+                const first = modules[0]
+                // The application of the model, when it holds one (G5 of PLAT-1324).
+                const application = applicationOf(model)
+                const title = application?.title?.fr || application?.title?.en ||
+                  first?.title?.fr || first?.title?.en || first?.name || model.name
+                const name = this.kebabOf(first?.name ?? model.name)
+                const namespace = this.namespaceOf(model)
+                const entityNames = this.entitiesOf(model).map((entity: any) => this.pascalOf(entity.name))
+                const tables = tablesOf(this, model)
+                const compositions = compositionsOf(modules)
+                // A route name two modules share: its constants take their module's name.
+                const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
+                const shared = new Set<string>(routeNames.filter((routeName: string, i: number) => routeNames.indexOf(routeName) !== i))
+                const moduleFiles = modules.map((module: any) => ({
+                  module,
+                  name: `${this.pascalOf(module.name)}Module`,
+                  lines: moduleOf(this, module, namespace, entityNames, compositions, shared)
+                }))
+                // The modules the application names, in its order; without an application, all.
+                const shown = application
+                  ? asList(application.modules)
+                      .map((module: any) => moduleFiles.find((file) => file.module === module))
+                      .filter((file: any, i: number, all: any[]) => {
+                        if (!file) log.warning(`${application._path()}: a module it names is not in the model, skipped`)
+                        return !!file && all.indexOf(file) === i
+                      })
+                  : moduleFiles
+                const homeRoute = application?.home
+                const homeFile = homeRoute ? moduleFiles.find((file) => file.module === moduleOfRoute(homeRoute)) : undefined
+                if (homeRoute && !homeFile) log.warning(`${application._path()}: its home route is not in a module of the model, no home`)
+                const home = homeRoute && homeFile ? { constant: routeConstantOf(this, homeRoute, shared), file: homeFile.name } : undefined
+                const compositionFiles = compositions.map((composition: any) => ({
+                  name: this.pascalOf(composition.name),
+                  lines: compositionOf(this, composition, namespace, compositions, entityNames)
+                }))
+                const code = [...moduleFiles, ...compositionFiles].flatMap((file) => file.lines).join('\n')
+                // The publications the screens subscribe to, served by the server (G5, Q9).
+                const publications = publicationsOf([...modules, ...compositions.map((c: any) => c.content).filter(Boolean)])
+                // What the components share to show the values of the model, when one uses it.
+                const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code))
+                  ? [{ name: 'values', lines: VALUES }]
+                  : []
+                const textFile = (name: string, ext: string, fileType: string, lines: string[]) =>
+                  new TextFile({ name: this.fileNameOf(name, ext), fileType, text: this.textOf(lines) })
+                const tsFile = (name: string, ext: string, lines: string[]) =>
+                  new TypeScriptFile({ name: this.fileNameOf(name, ext), text: this.textOf(lines) })
+                return [
+                  textFile('package', 'json', 'json', packageOf(name)),
+                  textFile('tsconfig', 'json', 'json', TSCONFIG),
+                  tsFile('vite__config', 'ts', VITE_CONFIG),
+                  new HtmlFile({ name: this.fileNameOf('index', 'html'), text: this.textOf(indexOf(title)) }),
+                  textFile('', 'npmrc', 'plaintext', NPMRC),
+                  textFile('', 'gitignore', 'plaintext', ['node_modules', 'dist']),
+                  // A name without `__` is written as is: `Dockerfile` has no extension.
+                  new TextFile({ name: 'Dockerfile', fileType: 'dockerfile', text: this.textOf(DOCKERFILE) }),
+                  textFile('', 'dockerignore', 'plaintext', DOCKERIGNORE),
+                  new MarkdownFile({ name: this.fileNameOf('README', 'md'), text: this.textOf(readmeOf(title, name, tables)) }),
+                  new Folder({
+                    name: 'src',
+                    entries: [
+                      new Folder({
+                        name: 'client',
+                        entries: [
+                          tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home)),
+                          ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines))
+                        ]
+                      }),
+                      new Folder({
+                        name: 'common',
+                        entries: [
+                          tsFile('entities', 'ts', entitiesOf(this, model)),
+                          tsFile('i18n', 'ts', i18nOf(this, namespace, code, [...modules, ...compositions]))
+                        ]
+                      }),
+                      new Folder({
+                        name: 'server',
+                        entries: [
+                          tsFile('main', 'ts', serverMainOf(publications.length > 0)),
+                          ...(publications.length ? [tsFile('publications', 'ts', publicationsFileOf(this, publications))] : [])
+                        ]
+                      })
+                    ]
+                  })
+                ]
+              }
+
+
+              /** The elements a relation holds, a single one or a list. */
+
+              function asList(value: any): any[] {
+                return Array.isArray(value) ? value : value ? [value] : []
+              }
+
+
+              /** The children of an element through its composite relations, in
+              order. */
+
+              function partsOf(element: any): any[] {
+                const parts: any[] = []
+                for (const property of element.instanceOf?._getProperties?.() ?? []) {
+                  if (!property.isRelation?.() || !property.composite) continue
+                  parts.push(...asList(element[property.name]))
+                }
+                return parts
+              }
+
+
+              /** An element and everything it holds, depth first. */
+
+              function treeOf(element: any): any[] {
+                return [element, ...partsOf(element).flatMap(treeOf)]
+              }
+
+
+              /**
+               * The compositions the pages of the modules place (PLAT-950), and those
+               * the content of a composition places, in reading order: the component of
+               * each placed component that is a composition (PLAT-1399 P3).
+               */
+              function compositionsOf(modules: any[]): any[] {
+                const found: any[] = []
+                const visit = (element: any) => {
+                  for (const part of treeOf(element)) {
+                    const kind = part.instanceOf?._inherits?.(e('Platform:component.ComponentInstance'))
+                      ? part.component
+                      : undefined
+                    if (!kind?.instanceOf?._inherits?.(e('Platform:component.Composition')) || found.includes(kind)) continue
+                    found.push(kind)
+                    if (kind.content) visit(kind.content)
+                  }
+                }
+                modules.forEach(visit)
+                return found
+              }
+
+
+              /** The names a file imports from a package: those its JSX uses.
+              */
+
+              function usedIn(text: string, names: string[]): string[] {
+                return names.filter((name) => new RegExp(`<${name}[\\s/>]`).test(text)).sort()
+              }
+
+
+              const CORE_COMPONENTS = ['Button', 'Column', 'Divider',
+              'FormLayout', 'Grid', 'Page', 'Row', 'Section', 'Tab', 'Tabs',
+              'Table', 'Text', 'Toolbar']
+
+              // What a file names of `@kogitec/schema/client` outside of a tag.
+
+              const SCHEMA_NAMES = ['DocFieldControl', 'SchemaForm',
+              'useDocSubscriptionResult']
+
+              const REACT_HOOKS = ['useEffect', 'useMemo', 'useRef', 'useState']
+
+
+              /** What `src/client/values.tsx` exports, and the files import
+              from it. */
+
+              const VALUE_NAMES = ['asText', 'deleteDocument', 'formatCell',
+              'holds', 'saveDocument', 'useDocServices', 'useDocsByLabel']
+
+
+              /**
+               * The import lines of a file of the client, for the text it holds: the
+               * components its JSX places, the hooks of React it calls, what it calls of
+               * `values.tsx`, the schemas it names and the compositions it places.
+               */
+              function importsOf(text: string, compositions: string[], entities:
+              string[], extra: { core?: string[]; coreTypes?: string[] } = {}):
+              string[] {
+                const core = [...(extra.core ?? []), ...usedIn(text, CORE_COMPONENTS), ...(/\buseLang\(/.test(text) ? ['useLang'] : [])].sort()
+                const coreTypes = extra.coreTypes ?? []
+                const data = SCHEMA_NAMES.filter((n) => new RegExp(`\\b${n}\\b`).test(text)).sort()
+                const own = usedIn(text, compositions)
+                const hooks = REACT_HOOKS.filter((hook) => new RegExp(`\\b${hook}\\b`).test(text))
+                const values = VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))
+                // A schema named as code: not in a key of a text, nor in a text.
+                const schemas = entities.filter((name) => new RegExp(`(?<![\\w.:'"$])${name}(?![\\w'"])`).test(text)).sort()
+                const named = [...core, ...coreTypes.map((t) => `type ${t}`)]
+                const coreImport = core.length
+                  ? `import { ${named.join(', ')} } from '@kogitec/core/client'`
+                  : `import type { ${coreTypes.join(', ')} } from '@kogitec/core/client'`
+                return [
+                  ...(named.length ? [coreImport] : []),
+                  ...(data.length ? [`import { ${data.join(', ')} } from '@kogitec/schema/client'`] : []),
+                  ...(hooks.length ? [`import { ${hooks.join(', ')} } from 'react'`] : []),
+                  ...(schemas.length ? [`import { ${schemas.join(', ')} } from '../common/entities'`] : []),
+                  ...(values.length ? [`import { ${values.join(', ')} } from './values'`] : []),
+                  ...own.map((name) => `import { ${name} } from './${name}'`)
+                ]
+              }
+
+
+              /**
+               * The text of a route as the router takes it: its page, then its
+               * sub-routes. A page that holds a state or computes a value is a
+               * component of the module file (`pageOf`), placed by the route.
+               */
+              function routeOf(pattern: any, route: any, namespace: string,
+              indent: number, pages: string[][]): string[] {
+                const pad = ' '.repeat(indent)
+                if (typeof route.path !== 'string' || !route.path) {
+                  log.warning(`${route._path()}: the route has no path, skipped`)
+                  return []
+                }
+                let page = ''
+                if (route.page && holdsState(route.page)) {
+                  const lines = pageOf(pattern, route, namespace)
+                  pages.push(lines)
+                  page = `${pad}        <${pattern.pascalOf(route.name)}Page />`
+                } else if (route.page) page = pattern.jsxOf(route.page, namespace, indent + 8)
+                const children = asList(route.children).map((child: any) => routeOf(pattern, child, namespace, indent + 4, pages))
+                const parts: string[][] = [
+                  ...(page ? [[`${pad}    {`, `${pad}      index: true,`, `${pad}      element: (`, page, `${pad}      )`, `${pad}    }`]] : []),
+                  ...children.filter((lines: string[]) => lines.length)
+                ]
+                return [
+                  `${pad}{`,
+                  `${pad}  path: '${route.path.replace(/^\/+/, '')}',`,
+                  `${pad}  children: [`,
+                  ...parts.flatMap((lines, i) => (i < parts.length - 1 ? [...lines.slice(0, -1), `${lines[lines.length - 1]},`] : lines)),
+                  `${pad}  ]`,
+                  `${pad}}`
+                ]
+              }
+
+
+              /** Whether a placed component is the platform's state
+              (`data.State`). */
+
+              function isState(element: any): boolean {
+                return !!element?.instanceOf?._inherits?.(e('Platform:component.ComponentInstance')) &&
+                  element.component?._path?.() === 'PlatformComponents:data.State'
+              }
+
+
+              /** Whether a placed component is the platform's subscription
+              (`data.Subscription`). */
+
+              function isSubscription(element: any): boolean {
+                return !!element?.instanceOf?._inherits?.(e('Platform:component.ComponentInstance')) &&
+                  element.component?._path?.() === 'PlatformComponents:data.Subscription'
+              }
+
+
+              /** The publication a subscription names, when it is one of an
+              entity. */
+
+              function publicationOfSubscription(subscription: any): any {
+                const publication = elementsOf(valueNamed(subscription, 'publication'))[0]
+                return publication?.instanceOf?._inherits?.(e('Platform:Publication')) &&
+                  publication.entity?.instanceOf?._inherits?.(e('Platform:Entity'))
+                  ? publication
+                  : undefined
+              }
+
+
+              /** The publications the subscriptions of `roots` name, each once,
+              in reading order. */
+
+              function publicationsOf(roots: any[]): any[] {
+                const found: any[] = []
+                for (const root of roots)
+                  for (const part of treeOf(root)) {
+                    const publication = isSubscription(part) ? publicationOfSubscription(part) : undefined
+                    if (publication && !found.includes(publication)) found.push(publication)
+                  }
+                return found
+              }
+
+
+              /**
+               * The lines of `src/server/publications.ts` (G5, Q9 of PLAT-1046): each
+               * publication by `DocAdapter.publishResolved`, the call by which the
+               * platform serves a modelled publication (`publishWebPublications`) — its
+               * limit as it is, its documents read leniently, its related documents
+               * sent —, and not by `DocAdapter.publish`, which stops at 20 documents. Its
+               * order is the platform's (`toQuery`): the label of the entity, then the
+               * key. Its `relations` are written from its lines as `describeRelations`
+               * does: a link the document keeps, under the key it keeps it
+               * (`clientId`), with its fields; an inverse relation, a sort, a condition
+               * or a parameter is not written, and the server log says so.
+               */
+              function publicationsFileOf(pattern: any, publications: any[]):
+              string[] {
+                const blocks = publications.map((publication: any) => {
+                  const schema = pattern.pascalOf(publication.entity.name)
+                  for (const name of ['conditions', 'parameters', 'sort'])
+                    if (asList(publication[name]).length) log.warning(`${publication._path()}: its ${name} are not written`)
+                  const links: string[] = []
+                  for (const line of asList(publication.relations)) {
+                    const relation = line.relation
+                    if (!relation || relation.opposite || relation.composite) {
+                      log.warning(`${line._path()}: only a link the document keeps is written, skipped`)
+                      continue
+                    }
+                    if (asList(line.relations).length) log.warning(`${line._path()}: its relations are not written`)
+                    const key = `${pattern.camelOf(relation.name)}${relation.multiple ? 'Ids' : 'Id'}`
+                    const fields = line.allFields
+                      ? "fields: 'all'"
+                      : asList(line.fields).length
+                        ? `fields: [${asList(line.fields).map((f: any) => quoted(f.name)).join(', ')}]`
+                        : ''
+                    links.push(line.send === false ? `${key}: false` : `${key}: {${fields ? ` ${fields} ` : ''}}`)
+                  }
+                  const limit = typeof publication.limit === 'number' ? `, limit: ${publication.limit}` : ''
+                  return [
+                    `DocAdapter.publishResolved(${quoted(publication.name)}, () => ({`,
+                    `  schema: ${schema},`,
+                    `  query: { sort: byLabel(${schema})${limit} }${links.length ? ',' : ''}`,
+                    ...(links.length ? [`  relations: { links: { ${links.join(', ')} } }`] : []),
+                    '}))'
+                  ]
+                })
+                const schemas = [...new Set(publications.map((p: any) => pattern.pascalOf(p.entity.name)))].sort()
+                return [
+                  '// The publications the screens subscribe to, served as the platform serves a',
+                  '// modelled publication. Generated from the model: change the model, not this file.',
+                  "import { type DocSortKey, type FieldShape, type Schema, SchemaUtil } from '@kogitec/schema/common'",
+                  "import { DocAdapter } from '@kogitec/schema/server'",
+                  `import { ${schemas.join(', ')} } from '../common/entities'`,
+                  '',
+                  '// The order of the platform: the label of the entity, then the key.',
+                  'const byLabel = <Shape extends FieldShape>(schema: Schema<Shape>): DocSortKey[] =>',
+                  "  [...new Set([SchemaUtil.labelField(schema), '_id'])].map((field) => ({ field, direction: 'asc' }))",
+                  ...blocks.flatMap((block) => ['', ...block])
+                ]
+              }
+
+
+              /** Whether what an element draws holds a state or computes a
+              value. */
+
+              function holdsState(element: any): boolean {
+                return treeOf(element).some((part: any) => isState(part) || !!part.expression)
+              }
+
+
+              /**
+               * The lines of the component of the page of a route (G3 of PLAT-1046),
+               * `<Route>Page`: its states and the constants of its expressions, then the
+               * `Page` and its cards. The key of its title does not change.
+               *
+               * The page of a route of the new form (G3 of PLAT-1324) receives the
+               * parameters of its route and of its parents as props, and its expressions
+               * read them by their name in `scope`. `name` and `params` are given then.
+               */
+              function pageOf(pattern: any, route: any, namespace: string, name
+              = `${pattern.pascalOf(route.name)}Page`, params: [string, string,
+              boolean][] = []): string[] {
+                const content = pattern.jsxOf(route.page, namespace, 4)
+                const props: [string, string][] = params.map(([param, type]) => [param, type])
+                const held = heldOf(pattern, route.page, `${name}Scope`, props, content, pattern.camelOf(route.name))
+                const propsType = params.length
+                  ? `{ ${params.map(([param, type, optional]) => `${param}${optional ? '?' : ''}: ${type}`).join('; ')} }`
+                  : ''
+                return [
+                  ...held.types,
+                  ...held.constants,
+                  `// The page of the route ${route.path ?? route.name}: it holds its states.`,
+                  params.length
+                    ? `const ${name} = ({ ${params.map(([param]) => param).join(', ')} }: ${propsType}) => {`
+                    : `const ${name} = () => {`,
+                  ...held.hooks.map((line) => `  ${line}`),
+                  '  return (',
+                  wrapped(content, 4),
+                  '  )',
+                  '}',
+                  ''
+                ]
+              }
+
+
+              /** JSX that starts with a condition, between `<>` and `</>`. */
+
+              function wrapped(content: string, indent: number): string {
+                const pad = ' '.repeat(indent)
+                if (!content.trimStart().startsWith('{')) return content
+                return [`${pad}<>`, content.split('\n').map((line) => `  ${line}`).join('\n'), `${pad}</>`].join('\n')
+              }
+
+
+              /** The elements of the model a value names, or holds. */
+
+              function elementsOf(value: any): any[] {
+                const contained = asList(value?.contained)
+                return contained.length ? contained : asList(value?.value)
+              }
+
+
+              /** The value a placed component gives a property, by its name. */
+
+              function valueNamed(element: any, name: string): any {
+                return asList(element.values).find((value: any) => value.property?.name === name)
+              }
+
+
+              /**
+               * The TypeScript type of what a state holds: the schema type of its entity
+               * (`Client`), a list of them when it is multiple; `unknown` for a type that
+               * is not an entity.
+               */
+              function stateTypeOf(pattern: any, state: any): string {
+                const entity = elementsOf(valueNamed(state, 'type'))[0]
+                const one = entity?.instanceOf?._inherits?.(e('Platform:Entity')) ? pattern.pascalOf(entity.name) : 'unknown'
+                return valueNamed(state, 'multiple')?.value === true ? `${one}[]` : one
+              }
+
+
+              /**
+               * What the component written for a composition or for the page of a route
+               * declares around its JSX (G1 to G3 of PLAT-1046), from `root`, what it
+               * draws, and `content`, its JSX:
+               * - `types`: `<Name>Scope`, what an expression reads — the props but the
+               *   events, then the states —, all of them optional;
+               * - `constants`: one per expression, its function copied as the model
+               *   writes it, typed by `satisfies` (`scope`, and for a state of an entity
+               *   its documents as `useEntityMemory` gives them); the platform's
+               *   expressions and the conversion of PLAT-1653 compile so unchanged;
+               * - `hooks`: the language of the screen when a cell is written; the
+               *   documents of each entity a state computes from (`useDocsByLabel`);
+               *   one hook per state, in their order — `useState` for a state that only
+               *   actions write, `useMemo` for a state computed, both for a state
+               *   computed that an action writes too: the action's value holds until
+               *   what the expression reads changes (L4 of PLAT-1008) — each state
+               *   seeing the props and the states before it; then `scope`, built at each
+               *   drawing, when the JSX computes a value.
+               * The names are those `jsxOf` gives: a state and `set<State>`, the
+               * constant `<component><Value>`, after `prefix` — the route of a page.
+               */
+              function heldOf(pattern: any, root: any, scopeName: string, props:
+              [string, string][], content: string, prefix = ''): { types:
+              string[]; constants: string[]; hooks: string[] } {
+                const camel = (name: string): string => pattern.camelOf(name)
+                const pascal = (name: string): string => pattern.pascalOf(name)
+                const tree = root ? treeOf(root) : []
+                const states = tree.filter(isState)
+                const constantOf = (owner: any, value: any): string =>
+                  prefix ? `${prefix}${pascal(owner.name)}${pascal(value.name)}` : `${camel(owner.name)}${pascal(value.name)}`
+                // The states an action writes.
+                const written = new Set<any>()
+                for (const part of tree)
+                  for (const action of asList(part.actions))
+                    if (['SetState', 'ClearState', 'SaveDocument', 'DeleteDocument'].includes(action.instanceOf?.name) && action.state)
+                      written.add(action.state)
+                // The states « vider » empties: a form that reads one restarts each time.
+                const cleared = new Set<any>()
+                for (const part of tree)
+                  for (const action of asList(part.actions))
+                    if (action.instanceOf?.name === 'ClearState' && action.state) cleared.add(action.state)
+                // The entity of a state that reads the documents of its entity.
+                const memoryOf = (state: any): string | undefined => {
+                  const value = valueNamed(state, 'value')
+                  const entity = elementsOf(valueNamed(state, 'type'))[0]
+                  if (!value?.expression || value.source || !entity?.instanceOf?._inherits?.(e('Platform:Entity'))) return undefined
+                  return pascal(entity.name)
+                }
+
+                const scopeEntries = [
+                  ...props,
+                  ...states.map((state: any): [string, string] => [camel(state.name), stateTypeOf(pattern, state)])
+                ]
+
+                const constants: string[] = []
+                const seen = new Set<string>()
+                for (const part of tree) {
+                  for (const value of asList(part.values)) {
+                    if (!value.expression) continue
+                    const name = constantOf(part, value)
+                    if (seen.has(name)) {
+                      log.warning(`${value._path()}: the constant ${name} is already taken, the expression is not written`)
+                      continue
+                    }
+                    seen.add(name)
+                    const compute = value.expression.compute
+                    const code = typeof compute === 'string' ? compute : typeof compute?.code === 'string' ? compute.code : undefined
+                    const memory = isState(part) && value.property?.name === 'value' ? memoryOf(part) : undefined
+                    const signature = memory ? `(scope: ${scopeName}, docs: ${memory}[]) => unknown` : `(scope: ${scopeName}) => unknown`
+                    if (typeof code !== 'string' || !/^\s*export\s+default\s/.test(code)) {
+                      log.warning(`${value.expression._path()}: the expression has no default export, it gives nothing`)
+                      constants.push(`const ${name} = ((_scope) => undefined) satisfies ${signature}`)
+                      continue
+                    }
+                    const body = code.trim().replace(/^export\s+default\s+/, '').replace(/;\s*$/, '')
+                    constants.push(`const ${name} = (${body}) satisfies ${signature}`)
+                  }
+                }
+                if (constants.length) constants.unshift('// The expressions of the model, as it writes them.')
+                const definitions = tree
+                  .filter(isSubscription)
+                  .map(publicationOfSubscription)
+                  .filter((p: any, i: number, all: any[]) => p && all.indexOf(p) === i)
+                  .map((p: any) => `const ${camel(p.name)} = { name: '${p.name}', schema: ${pascal(p.entity.name)}, lenient: true }`)
+                if (definitions.length) constants.unshift('// The publications the screen subscribes to, which the server serves.', ...definitions, '')
+                if (constants.length) constants.push('')
+                // The type of the scope, when an expression reads it.
+                const types = constants.length || /\(scope\)/.test(content)
+                  ? [`type ${scopeName} = {`, ...scopeEntries.map(([name, type]) => `  ${name}?: ${type}`), '}', '']
+                  : []
+
+                const hooks: string[] = []
+                if (/\bformatCell\(/.test(content)) hooks.push('const language = useLang()')
+                if (/\bservices\)/.test(content)) hooks.push('const services = useDocServices()')
+                // Each subscription (G2): its publication by name, its documents read
+                // leniently. Its parameters are not written (hors périmètre).
+                for (const subscription of tree.filter(isSubscription)) {
+                  const publication = publicationOfSubscription(subscription)
+                  if (!publication) {
+                    log.warning(`${subscription._path()}: the subscription names no publication of an entity, skipped`)
+                    continue
+                  }
+                  if (asList(valueNamed(subscription, 'parameters')?.children).length || asList(subscription.values).some((v: any) => v.instanceOf?.name === 'ParameterValue'))
+                    log.warning(`${subscription._path()}: the values of its parameters are not written`)
+                  hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
+                }
+                const memories: string[] = []
+                for (const state of states) {
+                  const entity = memoryOf(state)
+                  if (entity && !memories.includes(entity)) {
+                    memories.push(entity)
+                    hooks.push(`const ${camel(entity)}Docs = useDocsByLabel(${entity})`)
+                  }
+                }
+                const before = props.map(([name]) => name)
+                for (const state of states) {
+                  const name = camel(state.name)
+                  const setter = `set${pascal(state.name)}`
+                  const type = stateTypeOf(pattern, state)
+                  const value = valueNamed(state, 'value')
+                  if (value?.expression) {
+                    const entity = memoryOf(state)
+                    const args = `{ ${before.join(', ')} }${entity ? `, ${camel(entity)}Docs` : ''}`
+                    const deps = [...before, ...(entity ? [`${camel(entity)}Docs`] : [])].join(', ')
+                    const computed = `useMemo(() => ${constantOf(state, value)}(${args.replace('{  }', '{}')}), [${deps}])`
+                    if (written.has(state)) {
+                      hooks.push(`const ${name}Computed = ${computed}`)
+                      hooks.push(`const [${name}, ${setter}] = useState<${type} | undefined>(${name}Computed)`)
+                      // G4 of PLAT-1324: an action's value holds until what the expression
+                      // reads changes, as in Metaltura (PLAT-1008 L4, PLAT-1448 R1). A list
+                      // that reloads gives a new array of the same content: compared by its
+                      // content, it does not erase the choice of a click.
+                      hooks.push(`const ${name}Written = useRef(JSON.stringify(${name}Computed))`)
+                      hooks.push(`useEffect(() => {`)
+                      hooks.push(`  const content = JSON.stringify(${name}Computed)`)
+                      hooks.push(`  if (content === ${name}Written.current) return`)
+                      hooks.push(`  ${name}Written.current = content`)
+                      hooks.push(`  ${setter}(${name}Computed)`)
+                      hooks.push(`}, [${name}Computed])`)
+                    } else hooks.push(`const ${name} = ${computed}`)
+                  } else if (value?.source) {
+                    const source = value.source
+                    const read = isState(source) || source._getComposer?.() === root?._getComposer?.() ? camel(source.name) : undefined
+                    if (!read) log.warning(`${state._path()}: the state reads ${source._path?.() ?? '(none)'}, out of reach`)
+                    hooks.push(`const ${name}: ${type} | undefined = ${read ?? 'undefined'}`)
+                  } else hooks.push(`const [${name}, ${setter}] = useState<${type}>()`)
+                  if (cleared.has(state)) hooks.push(`const [${name}Cleared, ${setter}Cleared] = useState(0)`)
+                  before.push(name)
+                }
+                if (/\(scope\)/.test(content)) hooks.push(`const scope: ${scopeName} = { ${before.join(', ')} }`)
+                return { types, constants, hooks }
+              }
+
+
+              /** The text of a key of the texts, or the name when the text is
+              empty. */
+
+              function titleOf(pattern: any, element: any, namespace: string):
+              string {
+                const text = element.title
+                if (text && (text.fr || text.en)) return `'${namespace}:${pattern.textKeyOf(text)}'`
+                return `{ fr: '${element.name}', en: '${element.name}' }`
+              }
+
+
+              /**
+               * The routes of a module of the new form, each before its children
+               * (PLAT-1322): `defineModule` wants every route, children included.
+               */
+              function routesOf(module: any): any[] {
+                const all: any[] = []
+                const visit = (route: any) => {
+                  all.push(route)
+                  asList(route.children).forEach(visit)
+                }
+                asList(module.routes).forEach(visit)
+                return all
+              }
+
+
+              /** Whether a module is of the new form (PLAT-1322): routes or a
+              menu. */
+
+              function isNewForm(module: any): boolean {
+                return asList(module.routes).length > 0 || asList(module.menu).length > 0
+              }
+
+
+              /** The module that holds a route, its nearest. */
+
+              function moduleOfRoute(route: any): any {
+                let holder: any = route?._getComposer?.()
+                while (holder && !holder.instanceOf?._inherits?.(e('Platform:Module'))) holder = holder._getComposer?.()
+                return holder
+              }
+
+
+              /**
+               * The name of the constant of a route (G1 of PLAT-1324): `<Route>Route`,
+               * prefixed with its module when two modules have a route of that name
+               * (`BoutiqueCommandeRoute`).
+               */
+              function routeConstantOf(pattern: any, route: any, shared:
+              Set<string>): string {
+                const own = `${pattern.pascalOf(route.name)}Route`
+                const module = moduleOfRoute(route)
+                return shared.has(route.name) && module ? `${pattern.pascalOf(module.name)}${own}` : own
+              }
+
+
+              /** The type of a parameter in the contract: `'number'` for a
+              number, `'string'` otherwise. */
+
+              function paramTypeOf(param: any): 'string' | 'number' {
+                return param.type?.name === 'Number' ? 'number' : 'string'
+              }
+
+
+              /**
+               * The parameters of a route and of its parents, the parents' first, each
+               * with its TypeScript type and whether it may be absent (G3).
+               */
+              function paramsOfChain(route: any): [string, string, boolean][] {
+                const chain: any[] = []
+                for (let at: any = route; at?.instanceOf?._inherits?.(e('Platform:Route')); at = at._getComposer?.()) chain.unshift(at)
+                return chain.flatMap((owner: any) =>
+                  asList(owner.params).map((param: any): [string, string, boolean] => [param.name, paramTypeOf(param), !!param.optional])
+                )
+              }
+
+
+              /**
+               * The lines of `src/client/<Module>.tsx` for a module of the new form
+               * (G1, G2 of PLAT-1324), the contract of PLAT-1156:
+               * - the page of each route, a component `<Route>Page` that receives the
+               *   parameters of its route and its parents (`pageOf`, G3), or that only
+               *   returns its JSX when it holds nothing;
+               * - one exported constant per route by `defineRoute`, its name, its title,
+               *   its typed parameters and its page; a child under its parent. No address
+               *   is written but the `path` a person wrote on a route drawn by hand;
+               * - the module by `defineModule`: its name, its title, every route and its
+               *   menu, each entry by `menuItem` with its title, its icon and its
+               *   arguments when the model holds them.
+               */
+              function newModuleOf(pattern: any, module: any, namespace: string,
+              entities: string[], compositions: any[], shared: Set<string>):
+              string[] {
+                const name = `${pattern.pascalOf(module.name)}Module`
+                const routes = routesOf(module)
+                const pages: string[] = []
+                const declarations: string[] = []
+                for (const route of routes) {
+                  const constant = routeConstantOf(pattern, route, shared)
+                  const page = `${constant.replace(/Route$/, '')}Page`
+                  let component: string | undefined
+                  if (route.page && holdsState(route.page)) {
+                    pages.push(...pageOf(pattern, route, namespace, page, paramsOfChain(route)))
+                    component = page
+                  } else if (route.page) {
+                    // A page that holds nothing: `defineRoute` takes a component.
+                    pages.push(`// The page of the route ${route.name}.`, `const ${page} = () => (`, wrapped(pattern.jsxOf(route.page, namespace, 2), 2), ')', '')
+                    component = page
+                  }
+                  const params = asList(route.params).map((param: any) => {
+                    const type = paramTypeOf(param)
+                    return `${param.name}: ${param.optional ? `{ type: '${type}', optional: true }` : `'${type}'`}`
+                  })
+                  const parent = route._getComposer?.()
+                  const isChild = parent?.instanceOf?._inherits?.(e('Platform:Route'))
+                  const spec = [
+                    `  name: '${route.name}'`,
+                    ...(route.title && (route.title.fr || route.title.en) ? [`  title: ${titleOf(pattern, route, namespace)}`] : []),
+                    ...(typeof route.path === 'string' ? [`  path: ${quoted(route.path)}`] : []),
+                    ...(params.length ? [`  params: { ${params.join(', ')} }`] : []),
+                    ...(component ? [`  Component: ${component}`] : [])
+                  ]
+                  declarations.push(
+                    `export const ${constant} = defineRoute(${isChild ? `${routeConstantOf(pattern, parent, shared)}, ` : ''}{`,
+                    ...spec.map((line, i) => (i < spec.length - 1 ? `${line},` : line)),
+                    '})',
+                    ''
+                  )
+                }
+                const menu = asList(module.menu).flatMap((item: any) => {
+                  const route = item.route
+                  if (!route || !routes.includes(route)) {
+                    log.warning(`${item._path()}: the entry opens no route of its module, skipped`)
+                    return []
+                  }
+                  const args = asList(item.arguments)
+                    .filter((argument: any) => argument.param?.name)
+                    .map((argument: any) => {
+                      const value = String(argument.value ?? '')
+                      const number = paramTypeOf(argument.param) === 'number'
+                      return `${argument.param.name}: ${number && value.trim() !== '' && !Number.isNaN(Number(value)) ? Number(value) : quoted(value)}`
+                    })
+                  const options = [
+                    ...(item.title && (item.title.fr || item.title.en) ? [`title: ${titleOf(pattern, item, namespace)}`] : []),
+                    ...(item.icon ? [`icon: ${quoted(item.icon)}`] : []),
+                    ...(args.length ? [`args: { ${args.join(', ')} }`] : [])
+                  ]
+                  return [`menuItem(${routeConstantOf(pattern, route, shared)}${options.length ? `, { ${options.join(', ')} }` : ''})`]
+                })
+                const body = [
+                  ...pages,
+                  ...declarations,
+                  `export const ${name} = defineModule({`,
+                  `  name: '${module.name}',`,
+                  `  title: ${titleOf(pattern, module, namespace)},`,
+                  `  routes: [${routes.map((route: any) => routeConstantOf(pattern, route, shared)).join(', ')}],`,
+                  ...(menu.length ? ['  menu: [', ...menu.map((line: string, i: number) => `    ${line}${i < menu.length - 1 ? ',' : ''}`), '  ]'] : ['  menu: []']),
+                  '})'
+                ]
+                const text = body.join('\n')
+                const core = ['defineModule', ...(declarations.length ? ['defineRoute'] : []), ...(menu.length ? ['menuItem'] : [])]
+                return [
+                  `// The module ${module.name} of the application: its routes and its menu.`,
+                  '// Generated from the model: change the model, not this file.',
+                  ...importsOf(text, compositions.map((c: any) => pattern.pascalOf(c.name)), entities, { core }),
+                  '',
+                  ...body
+                ]
+              }
+
+
+              /**
+               * The lines of `src/client/<Module>.tsx`: the module as the application
+               * takes it (PLAT-712) — its name, its title, a button per button of the
+               * model and its route, each page written by `jsxOf`, or by `pageOf` when it
+               * holds a state, before the module.
+               */
+              function moduleOf(pattern: any, module: any, namespace: string,
+              entities: string[], compositions: any[], shared: Set<string> = new
+              Set()): string[] {
+                // A module of the new form follows the contract of PLAT-1156 (G1, G2 of
+                // PLAT-1324); the old form is written as before (G6).
+                if (isNewForm(module)) return newModuleOf(pattern, module, namespace, entities, compositions, shared)
+                const name = `${pattern.pascalOf(module.name)}Module`
+                const buttons = asList(module.buttons)
+                  .filter((button: any) => typeof button.path === 'string' && button.path)
+                  .map((button: any) => {
+                    const path = button.path.startsWith('/') ? button.path : `/${button.path}`
+                    const icon = button.icon ? `, icon: <CoreIcon icon='${button.icon}' />` : ''
+                    return `    { title: ${titleOf(pattern, button, namespace)}, path: '${path}'${icon} }`
+                  })
+                const pages: string[][] = []
+                const route = asList(module.route)[0]
+                const routeLines = route ? routeOf(pattern, route, namespace, 2, pages) : []
+                if (routeLines.length) routeLines[0] = `  route: ${routeLines[0].trimStart()}`
+                const body = [
+                  ...pages.flat(),
+                  `export const ${name}: ModuleProps = {`,
+                  `  name: '${module.name}',`,
+                  `  title: ${titleOf(pattern, module, namespace)},`,
+                  ...(buttons.length ? ['  buttons: [', ...buttons.map((b: string, i: number) => (i < buttons.length - 1 ? `${b},` : b)), `  ]${routeLines.length ? ',' : ''}`] : []),
+                  ...routeLines,
+                  '}'
+                ]
+                const text = body.join('\n')
+                const core = text.includes('<CoreIcon') ? ['CoreIcon'] : []
+                return [
+                  `// The module ${module.name} of the application: its buttons and its routes.`,
+                  '// Generated from the model: change the model, not this file.',
+                  ...importsOf(text, compositions.map((c: any) => pattern.pascalOf(c.name)), entities, { core, coreTypes: ['ModuleProps'] }),
+                  '',
+                  ...body
+                ]
+              }
+
+
+              /** The type parameter of the schema an entity property takes
+              (`EntityShape`). */
+
+              function shapeOf(property: any): string {
+                const name = String(property.name)
+                return `${name.charAt(0).toUpperCase()}${name.slice(1)}Shape`
+              }
+
+
+              /**
+               * Whether a property of a composition holds an entity: an element of the
+               * model of type `Platform:Entity`, whose prop takes the schema of its
+               * documents (PLAT-1399 P3).
+               */
+              function isEntityProperty(property: any): boolean {
+                return property.instanceOf?.name === 'ElementProperty' &&
+                  !property.multiple &&
+                  !!property.type?._inherits?.(e('Platform:Entity'))
+              }
+
+
+              /**
+               * The type of a prop of a composition, after the vocation of its property:
+               * the documents of an entity (`Client`, `Client[]`) and an event, a
+               * function that receives its value (G1 of PLAT-1046).
+               */
+              function propTypeOf(pattern: any, property: any): string {
+                const vocation = property.instanceOf?.name
+                const entityOf = (entity: any): string =>
+                  entity?.instanceOf?._inherits?.(e('Platform:Entity')) ? pattern.pascalOf(entity.name) : 'unknown'
+                if (vocation === 'DocumentsProperty') return `${entityOf(property.entity)}${property.multiple ? '[]' : ''}`
+                if (vocation === 'EventProperty') return `(value?: ${entityOf(property.valueType)}) => unknown`
+                if (vocation === 'I18nTextProperty') return 'TranslationText'
+                if (isEntityProperty(property)) return `Schema<${shapeOf(property)}>`
+                if (vocation === 'NumberProperty') return 'number'
+                if (vocation === 'BooleanProperty') return 'boolean'
+                if (vocation === 'TextProperty' || vocation === 'EnumProperty') return 'string'
+                log.warning(`${property._path()}: the type of this property is not written, unknown`)
+                return 'unknown'
+              }
+
+
+              /**
+               * The lines of `src/client/<Composition>.tsx` (G1 of PLAT-1046): a
+               * component with a prop per property of the composition — the documents of
+               * an entity and an event optional —, which holds its states, computes its
+               * values (`heldOf`) and draws its content.
+               */
+              function compositionOf(pattern: any, composition: any, namespace:
+              string, compositions: any[], entities: string[]): string[] {
+                const name = pattern.pascalOf(composition.name)
+                const properties: any[] = composition.properties ?? []
+                const optional = (p: any): boolean => ['DocumentsProperty', 'EventProperty'].includes(p.instanceOf?.name)
+                const props = properties.map((p: any) => `${pattern.camelOf(p.name)}${optional(p) ? '?' : ''}: ${propTypeOf(pattern, p)}`)
+                // One type parameter per entity: the component takes any schema, as
+                // `SchemaForm` does.
+                const shapes = properties
+                  .filter(isEntityProperty)
+                  .map((p: any) => `${shapeOf(p)} extends FieldShape`)
+                const generic = shapes.length ? `<${shapes.join(', ')}>` : ''
+                const params = shapes.length ? `<${shapes.map((s: string) => s.split(' ')[0]).join(', ')}>` : ''
+                const names = properties.map((p: any) => pattern.camelOf(p.name))
+                const content = composition.content ? pattern.jsxOf(composition.content, namespace, 4) : ''
+                if (!content) log.warning(`${composition._path()}: the composition has no content`)
+                // What an expression reads of the props: neither the events nor the zones.
+                const read: [string, string][] = properties
+                  .filter((p: any) => !['EventProperty', 'ZoneProperty'].includes(p.instanceOf?.name))
+                  .map((p: any) => [pattern.camelOf(p.name), propTypeOf(pattern, p)])
+                const held = heldOf(pattern, composition.content, `${name}Scope`, read, content)
+                const text = [...props, ...held.types, ...held.constants, ...held.hooks, content].join('\n')
+                const types = [
+                  ...(text.includes('TranslationText') ? ["import type { TranslationText } from '@kogitec/core/common'"] : []),
+                  ...(shapes.length ? ["import type { FieldShape, Schema } from '@kogitec/schema/common'"] : [])
+                ]
+                const imports = [...importsOf(text, compositions.map((c: any) => pattern.pascalOf(c.name)), entities), ...types]
+                  .sort((a, b) => a.slice(a.indexOf("'")).localeCompare(b.slice(b.indexOf("'"))))
+                const head = `export const ${name} = ${generic}(${names.length ? `{ ${names.join(', ')} }` : '_'}: ${name}Props${params})`
+                // Without a hook, the component is its JSX, two spaces less deep.
+                const body = held.hooks.length
+                  ? [`${head} => {`, ...held.hooks.map((line) => `  ${line}`), '  return (', wrapped(content, 4) || '    <></>', '  )', '}']
+                  : [`${head} => (`, wrapped(content, 4).split('\n').map((line) => line.replace(/^ {2}/, '')).join('\n') || '  <></>', ')']
+                return [
+                  `// The composition ${composition.name}: its properties are the props.`,
+                  '// Generated from the model: change the model, not this file.',
+                  ...imports,
+                  '',
+                  `export type ${name}Props${generic} = {`,
+                  ...props.map((p: string) => `  ${p}`),
+                  '}',
+                  '',
+                  ...held.types,
+                  ...held.constants,
+                  ...body
+                ]
+              }
+
+
+              /** A text between single quotes. */
+
+              function quoted(text: string): string {
+                return `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
+              }
+
+
+              /**
+               * The lines of `src/common/i18n.ts`: the texts the code names, in French
+               * and in English, under the namespace of the application; a language
+               * left empty takes the other one's text (PLAT-712).
+               */
+              function i18nOf(pattern: any, namespace: string, code: string,
+              roots: any[]): string[] {
+                const texts = new Map<string, any>()
+                for (const root of roots) {
+                  for (const part of treeOf(root.content ?? root)) {
+                    if (part.instanceOf?._inherits(e('Platform:I18nString'))) texts.set(pattern.textKeyOf(part), part)
+                  }
+                }
+                const used = [...code.matchAll(new RegExp(`'${namespace}:([^']+)'`, 'g'))].map((m) => m[1])
+                const keys = used.filter((key, i) => used.indexOf(key) === i && texts.has(key))
+                const tree = (lang: 'fr' | 'en'): any => {
+                  const root: any = {}
+                  for (const key of keys) {
+                    const text = texts.get(key)
+                    const value = (lang === 'fr' ? text.fr || text.en : text.en || text.fr) ?? ''
+                    const segments = key.split('.')
+                    let node = root
+                    segments.slice(0, -1).forEach((s) => (node = node[s] ??= {}))
+                    node[segments[segments.length - 1]] = value
+                  }
+                  return root
+                }
+                const render = (node: any, indent: number): string[] =>
+                  Object.entries(node).flatMap(([key, value], i, all) => {
+                    const pad = ' '.repeat(indent)
+                    const comma = i < all.length - 1 ? ',' : ''
+                    const name = /^[A-Za-z_$][\w$]*$/.test(key) ? key : quoted(key)
+                    if (typeof value === 'string') return [`${pad}${name}: ${quoted(value)}${comma}`]
+                    return [`${pad}${name}: {`, ...render(value, indent + 2), `${pad}}${comma}`]
+                  })
+                return [
+                  `// The texts of the application, in the \`${namespace}\` namespace.`,
+                  '// Generated from the model: change the model, not this file.',
+                  'export const resources = {',
+                  ...render({ fr: { [namespace]: tree('fr') }, en: { [namespace]: tree('en') } }, 2),
+                  '}'
+                ]
+              }
+
+
+              /**
+               * The first application of the model (G5 of PLAT-1324), a
+               * `Platform:Application` among its elements, or none.
+               */
+              function applicationOf(model: any): any {
+                const applicationClass = e('Platform:Application')
+                return asList(model.elements).find((element: any) => element.instanceOf?._inherits?.(applicationClass))
+              }
+
+
+              /**
+               * The lines of `src/client/main.tsx`: the application and its modules.
+               * With an application in the model (G5 of PLAT-1324), its logo, its
+               * modules in its order and its home route, imported from the file of its
+               * module; `title` is already its title. Without one, every module.
+               */
+              function clientMainOf(title: string, modules: string[], logo = '',
+              home?: { constant: string; file: string }): string[] {
+                const imports = modules.map((name) => (home && home.file === name ? `import { ${name}, ${home.constant} } from './${name}'` : `import { ${name} } from './${name}'`))
+                return [
+                  "import { AuthGate } from '@kogitec/security/client'",
+                  "import { Application, createI18n } from '@kogitec/workbench/client'",
+                  "import { createRoot } from 'react-dom/client'",
+                  "import { resources } from '../common/i18n'",
+                  ...imports,
+                  '',
+                  "// The platform's texts, then the application's own.",
+                  'const i18n = createI18n(resources)',
+                  '',
+                  "createRoot(document.getElementById('react-target')!).render(",
+                  '  <AuthGate>',
+                  '    <Application',
+                  `      name=${quoted(title)}`,
+                  `      logo=${quoted(logo)}`,
+                  '      i18n={i18n}',
+                  `      modules={[${modules.join(', ')}]}`,
+                  ...(home ? [`      home={${home.constant}}`] : []),
+                  '    />',
+                  '  </AuthGate>',
+                  ')'
+                ]
+              }
+
+
+              /**
+               * The tables of the entities that live in PostgreSQL (PLAT-1460): the
+               * entity's name and its table, as `sqlOf` reads it, in the order of the
+               * entities. A table two entities share is named once, with the first.
+               */
+              function tablesOf(pattern: any, model: any): [string, string][] {
+                const tables: [string, string][] = []
+                for (const entity of pattern.entitiesOf(model)) {
+                  const table = sqlOf(pattern, entity, [])?.table
+                  if (table && !tables.some(([, t]) => t === table)) tables.push([pattern.pascalOf(entity.name), table])
+                }
+                return tables
+              }
+
+
+              /**
+               * The lines of `README.md` (rule 11): the token, MongoDB, `npm install`,
+               * `npm start`, the address, and what `npm install` says without a token.
+               * When an entity names its table, a section says how to point the server at
+               * the PostgreSQL base (PLAT-1460 rule 13, `postgresOf`). Then how to build
+               * and start the image (PLAT-1461 rules 4, 6, 11 and 17, `imageOf`) and every
+               * variable the server reads (rule 15, `variablesOf`). `name` is the name of
+               * the npm project: it names the MongoDB container and the image (rule 18).
+               */
+              function readmeOf(title: string, name: string, tables: [string,
+              string][]): string[] {
+                return [
+                  `# ${title} — on the platform`,
+                  '',
+                  'Generated by simple-mda from a platform application: edit the model, not',
+                  'these files. A single npm project on the published `@kogitec/*` packages:',
+                  'the server of the platform serves the application and its interface.',
+                  '',
+                  '## Run',
+                  '',
+                  '1. Create a GitHub token with the `read:packages` scope: the `@kogitec/*`',
+                  '   packages are published on GitHub Packages.',
+                  '2. Put it in `NODE_AUTH_TOKEN`: `export NODE_AUTH_TOKEN=<the token>`.',
+                  '3. Start MongoDB 7 as a replica set:',
+                  '',
+                  '   ```bash',
+                  `   docker run -d --name ${name}-mongo -p 27017:27017 mongo:7 --replSet rs0`,
+                  `   docker exec ${name}-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'`,
+                  '   ```',
+                  '',
+                  '4. `npm install`.',
+                  '5. `npm start` — builds the interface, then starts the server.',
+                  '6. Open `http://localhost:8081`.',
+                  '',
+                  '`MONGO_URL` names the database (by default `mongodb://localhost:27017/kogitec`),',
+                  '`PORT` the port. Without MongoDB the server starts, says so once, and the',
+                  'lists of the entities without a table stay empty. Under `npm start` the',
+                  'sign-in is not required: without a sign-in provider (`OAUTH_*`) the',
+                  'application opens as « Développeur local ». `npm run typecheck` checks the',
+                  'types. « Configure the server » names every variable the server reads.',
+                  '',
+                  ...postgresOf(tables),
+                  ...imageOf(name),
+                  ...variablesOf(),
+                  '## `npm install` without a token',
+                  '',
+                  '```',
+                  'npm error code E401',
+                  'npm error 401 Unauthorized - GET https://npm.pkg.github.com/@kogitec%2fcore - unauthenticated: User cannot be authenticated with the token provided.',
+                  '```',
+                  '',
+                  '`NODE_AUTH_TOKEN` is empty or has no `read:packages` scope: GitHub Packages',
+                  'refuses to read the first `@kogitec/*` package. Steps 1 and 2 fix it. The',
+                  'build of the image stops on the same `npm error code E401`; without any',
+                  'token its second line ends with `authentication token not provided`.'
+                ]
+              }
+
+
+              /**
+               * The section « Build the image » of `README.md` (PLAT-1461 rules 4, 6, 11
+               * and 17), and its blank line: the build with the token as a secret, the
+               * refusal without the sign-in provider as the log of the image writes it, and
+               * a start on a computer that reaches the MongoDB of « Run » through the host.
+               */
+              function imageOf(name: string): string[] {
+                return [
+                  '## Build the image',
+                  '',
+                  'The `Dockerfile` builds the project into an image that builds its interface',
+                  'and serves it from the start. The token is passed as a build secret, read by',
+                  'the install only: no layer of the image keeps it. From this folder:',
+                  '',
+                  '```bash',
+                  `NODE_AUTH_TOKEN=<the token> docker build --secret id=node_auth_token,env=NODE_AUTH_TOKEN -t ${name} .`,
+                  '```',
+                  '',
+                  'The build needs BuildKit, the default of Docker since version 23. The',
+                  'versions of the packages are those of `package-lock.json` when there is one,',
+                  'else the latest the ranges of `package.json` allow.',
+                  '',
+                  'The image requires the sign-in (`REQUIRE_AUTH=true`). Started without a',
+                  'sign-in provider, it does not start, and its log names what is missing:',
+                  '',
+                  '```text',
+                  'server not started: REQUIRE_AUTH=true needs an identity provider: set OAUTH_ISSUER, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET',
+                  '```',
+                  '',
+                  'To try it on a computer, `REQUIRE_AUTH=false` opens the session of',
+                  '« Développeur local », and the MongoDB of « Run » is reached through the host:',
+                  '',
+                  '```bash',
+                  `docker run --rm -p 8081:8081 -e REQUIRE_AUTH=false \\`,
+                  '  --add-host=host.docker.internal:host-gateway \\',
+                  "  -e 'MONGO_URL=mongodb://host.docker.internal:27017/kogitec?directConnection=true' \\",
+                  `  ${name}`,
+                  '```',
+                  '',
+                  'Then open `http://localhost:8081`. Keep `directConnection=true`: without it,',
+                  'the driver follows the replica set to `localhost:27017`, which inside the',
+                  'container is the container itself, and the lists stay empty.',
+                  ''
+                ]
+              }
+
+
+              /**
+               * The section « Configure the server » of `README.md` (PLAT-1461 rule 15),
+               * and its blank line: every variable the published `@kogitec/*` packages read,
+               * what it says, and what happens without it. Each « Without it » was checked
+               * by starting the image with and without the variable (rule 16), and the
+               * messages are copied from its log.
+               */
+              function variablesOf(): string[] {
+                return [
+                  '## Configure the server',
+                  '',
+                  'The server reads its settings from the environment only.',
+                  '',
+                  '| Variable | What it says | Without it |',
+                  '| --- | --- | --- |',
+                  '| `PORT` | The port of the server | `8081` |',
+                  '| `MONGO_URL` | The MongoDB base of the entities without a table | `mongodb://localhost:27017/kogitec`, which inside a container is the container itself: the server says once that MongoDB does not answer, the lists of these entities stay empty, and it connects by itself when MongoDB answers |',
+                  '| `POSTGRES_URL` | The PostgreSQL base of the entities that name a table | Each read of such an entity is refused, and the log says so at each read: `[schema] Schema <Entity> refused: POSTGRES_URL is not set`. A project without such an entity does not need it |',
+                  '| `POSTGRES_PUBLICATION` | The publication the server follows to see live what other applications write | `platform` |',
+                  '| `REQUIRE_AUTH` | `true` requires a session for every page and every live exchange | `true` in the image. Under `npm start` the sign-in is not required: every visitor gets the session of « Développeur local », which reads and writes everything |',
+                  '| `OAUTH_ISSUER`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | The sign-in provider and the client registered with it | Under `REQUIRE_AUTH=true` the server does not start and names the missing ones: `server not started: REQUIRE_AUTH=true needs an identity provider: set OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET` |',
+                  '| `ROOT_URL` | The public address of the server, where the sign-in comes back | The log says `REQUIRE_AUTH is set without ROOT_URL; socket.io connections are checked for a session only, not for the page that opens them.` The sign-in comes back to `http://localhost:<PORT>/auth/callback`, and the live exchanges are accepted from any page |',
+                  '| `SESSION_SECRET` | The key of the session cookies | A key drawn at start-up, and the log says so at the first sign-in: `SESSION_SECRET is not set; generating an ephemeral key.` Every restart signs everybody out |',
+                  '| `PLATFORM_ROLES` | The roles, in JSON, from each role to the email addresses or the client ids that hold it: `{"admin":["someone@example.com"]}` | Every person has the base role `user` only. A value that is not JSON stops the server: `server not started: PLATFORM_ROLES is not JSON: …` |',
+                  '| `SCHEMA_ACCESS_DEFAULT` | `open` opens to everyone an entity that declares no right | Under `REQUIRE_AUTH=true` such an entity is refused to everyone, and the log names it at start-up: `[schema] no right declared, refused to every caller: <Entity>, …` |',
+                  '| `MACHINE_CLIENT_IDS` | The machine clients, separated by commas, allowed in the live exchanges with a token | None: a live exchange that brings a token is refused without asking the sign-in provider |',
+                  '| `TRUST_PROXY` | The proxies trusted in front of the server: `true`, `false`, a number of hops or a list of addresses | The nearest one (`1`): behind a proxy that says `X-Forwarded-Proto: https`, the cookies are `Secure` |',
+                  '| `NODE_ENV` | `production` in the image: the server does not report the missing translation keys | Under `npm start` it reports them |',
+                  ''
+                ]
+              }
+
+
+              /**
+               * The section « An existing PostgreSQL base » of `README.md` (PLAT-1460
+               * rule 13), and its blank line; nothing when no entity names its table. It
+               * says the tables the project reads and writes, `POSTGRES_URL` and
+               * `POSTGRES_PUBLICATION`, that the server never changes a table, what the
+               * account of the base needs and the setting of live changes (the guide of
+               * the platform), and that MongoDB keeps only the entities without a table.
+               */
+              function postgresOf(tables: [string, string][]): string[] {
+                if (tables.length === 0) return []
+                return [
+                  '## An existing PostgreSQL base',
+                  '',
+                  'These entities live in a table of an existing PostgreSQL base. The server',
+                  'reads and writes their rows; it never creates, alters or drops a table or',
+                  'a column.',
+                  '',
+                  ...tables.map(([entity, table]) => `- \`${entity}\`: the table \`${table}\``),
+                  '',
+                  'Point the server at the base before `npm start`:',
+                  '',
+                  '| Variable | What it says | Default |',
+                  '| --- | --- | --- |',
+                  '| `POSTGRES_URL` | The base: `postgres://user:password@localhost:5432/base` | none: each read of these entities is refused |',
+                  '| `POSTGRES_PUBLICATION` | The publication the server follows | `platform` |',
+                  '',
+                  '```bash',
+                  'POSTGRES_URL=postgres://user:password@localhost:5432/base npm start',
+                  '```',
+                  '',
+                  'At start-up the server says once whether the base answers:',
+                  '',
+                  '```text',
+                  '[schema] PostgreSQL answers at postgres://user:***@localhost:5432/base: connected',
+                  '```',
+                  '',
+                  'The account of the base reads and writes these tables (`SELECT`, `INSERT`,',
+                  '`UPDATE`, `DELETE`) and uses their sequences. The writes of the',
+                  'application are always seen live; to see live what other applications',
+                  'write, the base needs `wal_level = logical`, the account the `REPLICATION`',
+                  'right, and a publication of these tables. « Set the base for live changes —',
+                  'once » of the guide of the platform says how, once:',
+                  'https://github.com/Kogitec/platform/blob/develop/docs/platform/schema/postgres.md.',
+                  'Without them the server says so once and goes on.',
+                  '',
+                  'MongoDB keeps only the entities without a table. Without it, the server',
+                  'starts, says so once, and serves these tables all the same.',
+                  ''
+                ]
+              }
+
+
+              /**
+               * The lines of `package.json`: the scripts and the dependencies of the
+               * minimal app of the platform, and `typecheck`. Each @kogitec/* package
+               * is a `^` range of the last published version.
+               */
+              function packageOf(name: string): string[] {
+                return [
+                  '{',
+                  `  "name": "${name}",`,
+                  '  "private": true,',
+                  '  "type": "module",',
+                  '  "scripts": {',
+                  '    "dev:server": "tsx watch src/server/main.ts",',
+                  '    "dev:client": "vite",',
+                  '    "build": "vite build",',
+                  '    "start": "vite build && tsx src/server/main.ts",',
+                  '    "typecheck": "tsc --noEmit"',
+                  '  },',
+                  '  "dependencies": {',
+                  '    "@kogitec/core": "^2.0.0",',
+                  '    "@kogitec/schema": "^1.8.0",',
+                  '    "@kogitec/security": "^1.5.4",',
+                  '    "@kogitec/socket": "^1.4.4",',
+                  '    "@kogitec/workbench": "^0.1.6",',
+                  '    "react": "^19.2.4",',
+                  '    "react-dom": "^19.2.4",',
+                  '    "tsx": "^4.22.4"',
+                  '  },',
+                  '  "devDependencies": {',
+                  '    "@types/node": "^25.5.2",',
+                  '    "@types/react": "^19.2.14",',
+                  '    "@types/react-dom": "^19.2.3",',
+                  '    "@vitejs/plugin-react": "^6.0.1",',
+                  '    "typescript": "^6.0.2",',
+                  '    "vite": "^8.3.5"',
+                  '  }',
+                  '}'
+                ]
+              }
+
+
+              /** The lines of `tsconfig.json`: those of the minimal app. */
+
+              const TSCONFIG = [
+                '{',
+                '  "compilerOptions": {',
+                '    "target": "ESNext",',
+                '    "module": "ESNext",',
+                '    "moduleResolution": "bundler",',
+                '    "jsx": "react-jsx",',
+                '    "strict": true,',
+                '    "noEmit": true,',
+                '    "skipLibCheck": true,',
+                '    "isolatedModules": true,',
+                '    "esModuleInterop": true,',
+                '    "lib": ["ESNext", "DOM", "DOM.Iterable"],',
+                '    "types": ["node"]',
+                '  },',
+                '  "include": ["src"]',
+                '}'
+              ]
+
+
+              /** The lines of `vite.config.ts`: those of the minimal app. */
+
+              const VITE_CONFIG = [
+                "import react from '@vitejs/plugin-react'",
+                "import { defineConfig } from 'vite'",
+                '',
+                '// The client on 8082 in development, the server on 8081: Vite passes the',
+                '// realtime link, the sign-in and the API on to the server. `npm start`',
+                '// builds into `dist/public`, which the server serves itself.',
+                'export default defineConfig({',
+                '  plugins: [react()],',
+                '  server: {',
+                '    port: 8082,',
+                '    proxy: {',
+                "      '/socket.io': { target: 'http://localhost:8081', ws: true },",
+                "      '/auth': 'http://localhost:8081',",
+                "      '/api': 'http://localhost:8081'",
+                '    }',
+                '  },',
+                "  build: { outDir: 'dist/public', emptyOutDir: true }",
+                '})'
+              ]
+
+
+              /** The lines of `.npmrc`: the registry of the @kogitec/*
+              packages. */
+
+              const NPMRC = [
+                '# The @kogitec/* packages are published on GitHub Packages: reading them',
+                '# needs a GitHub token with the read:packages scope in NODE_AUTH_TOKEN.',
+                '@kogitec:registry=https://npm.pkg.github.com',
+                '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}'
+              ]
+
+
+              /**
+               * The lines of `Dockerfile` (PLAT-1461 rules 3 to 10 and 14): the build stage
+               * installs the packages with the token passed as a BuildKit secret, builds the
+               * interface and drops the development packages; the run stage copies what
+               * `npm start` runs on a new Node image, under the `node` account. The token
+               * exists in the build stage only, which is not part of the image. Nothing
+               * names the application: the same text serves every project.
+               */
+              const DOCKERFILE = [
+                '# syntax=docker/dockerfile:1',
+                '# Generated by simple-mda: edit the model, not this file.',
+                '# NODE_AUTH_TOKEN=<token> docker build --secret id=node_auth_token,env=NODE_AUTH_TOKEN -t <name> .',
+                '# The token is read by the install only: no layer of the image keeps it.',
+                'FROM node:24-bookworm-slim AS build',
+                'WORKDIR /app',
+                'COPY package.json package-lock.json* .npmrc ./',
+                'RUN --mount=type=secret,id=node_auth_token,env=NODE_AUTH_TOKEN \\',
+                '    npm install --no-audit --no-fund',
+                'COPY . .',
+                'RUN npm run build && npm prune --omit=dev --no-audit --no-fund',
+                '',
+                'FROM node:24-bookworm-slim',
+                'ENV NODE_ENV=production REQUIRE_AUTH=true PORT=8081',
+                'WORKDIR /app',
+                'COPY --from=build /app/package.json /app/tsconfig.json ./',
+                'COPY --from=build /app/node_modules ./node_modules',
+                'COPY --from=build /app/src ./src',
+                'COPY --from=build /app/dist ./dist',
+                'USER node',
+                'EXPOSE 8081',
+                'CMD ["node_modules/.bin/tsx", "src/server/main.ts"]'
+              ]
+
+
+
+              /**
+               * The lines of `.dockerignore` (PLAT-1461 rule 9): what a `npm start` or a
+               * clone leaves in the project stays out of the image, and so do the files of
+               * secrets.
+               */
+              const DOCKERIGNORE = ['node_modules', 'dist', '.env', '.env.*',
+              '.git']
+
+
+
+              /** The lines of `index.html`: the title of the application. */
+
+              function indexOf(title: string): string[] {
+                const escaped = title.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                return [
+                  '<head>',
+                  `  <title>${escaped}</title>`,
+                  '  <meta content="width=device-width, initial-scale=1.0" name="viewport" />',
+                  '</head>',
+                  '',
+                  '<body>',
+                  '  <div id="react-target"></div>',
+                  '  <script type="module" src="/src/client/main.tsx"></script>',
+                  '</body>'
+                ]
+              }
+
+
+              /** The lines of `src/server/main.ts`: the server of the minimal
+              app. */
+
+              /**
+               * The lines of `src/client/values.tsx` (G2 of PLAT-1046): what the
+               * components share to show the values of the model as the platform shows
+               * them — a condition (`conditionHolds`), a value as a translated text, a
+               * cell of a `Table` (`formatCell`), the documents of an entity sorted
+               * by label (`useEntityMemory`) — and « enregistrer » and « supprimer » as
+               * the runners of the platform do them (`documentRunners`, Code 4).
+               */
+              const VALUES = [
+                '// What the components share to show the values of the model as the platform does.',
+                '// Generated from the model: change the model, not this file.',
+                "import { CoreIcon, useDialog, useLang, useToast } from '@kogitec/core/client'",
+                "import { WebModelUtil } from '@kogitec/core/common'",
+                "import { confirmDocDelete, useDocContext, useDocs } from '@kogitec/schema/client'",
+                "import { ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
+                "import { type ReactNode, useMemo } from 'react'",
+                '',
+                'type Language = ReturnType<typeof useLang>',
+                '',
+                "const LOCALES: Record<Language, string> = { fr: 'fr-CA', en: 'en-US' }",
+                '',
+                '/** Whether a condition holds: true, or a value that is not a yes/no and is not empty. */',
+                'export const holds = (value: unknown): boolean =>',
+                "  typeof value === 'boolean' ? value : !WebModelUtil.isEmptyValue(value)",
+                '',
+                '/** A value as a translated text: the same text in both languages, nothing for an absent value. */',
+                'export const asText = (value: unknown): { fr: string; en: string } => {',
+                "  const text = value === undefined || value === null ? '' : String(value)",
+                '  return { fr: text, en: text }',
+                '}',
+                '',
+                '/** A member of a list as a text, or nothing for what is not a value. */',
+                'const memberText = (value: unknown, language: Language): string | null => {',
+                '  if (value === null || value === undefined) return null',
+                "  if (typeof value === 'string') return value",
+                "  if (typeof value === 'number') return value.toLocaleString(LOCALES[language])",
+                "  if (typeof value === 'boolean') return String(value)",
+                "  if (value instanceof Date) return new Intl.DateTimeFormat(LOCALES[language], { dateStyle: 'medium' }).format(value)",
+                '  return null',
+                '}',
+                '',
+                '/**',
+                ' * The cell of a value, by what the value is: a text as it is, a number and a',
+                ' * date in the language of the screen, a check for true, the members of a list',
+                ' * joined by commas; nothing for an absent value or an object.',
+                ' */',
+                'export const formatCell = (value: unknown, language: Language): ReactNode => {',
+                "  if (typeof value === 'boolean') return value ? <CoreIcon icon='mui:CheckCircle' /> : null",
+                '  if (Array.isArray(value))',
+                '    return (',
+                '      value',
+                '        .map((member) => memberText(member, language))',
+                '        .filter((text): text is string => text !== null)',
+                "        .join(', ') || null",
+                '    )',
+                '  return memberText(value, language)',
+                '}',
+                '',
+                '/** The documents the browser keeps of an entity, sorted by label in French order, then by key. */',
+                'export const useDocsByLabel = <Shape extends FieldShape>(schema: Schema<Shape>): Infer<Schema<Shape>>[] => {',
+                '  const docs = useDocs(schema)',
+                '  return useMemo(',
+                '    () =>',
+                '      [...docs].sort(',
+                '        (a, b) =>',
+                "          SchemaUtil.labelOf(schema, a).localeCompare(SchemaUtil.labelOf(schema, b), 'fr', { sensitivity: 'base' }) ||",
+                '          String((a as { _id?: unknown })._id).localeCompare(String((b as { _id?: unknown })._id))',
+                '      ),',
+                '    [docs, schema]',
+                '  )',
+                '}',
+                '',
+                '/** What saving and deleting a document need: the documents, the messages, the confirmation. */',
+                'export type DocServices = {',
+                "  docs: ReturnType<typeof useDocContext>['data']['actions']",
+                "  showToast: ReturnType<typeof useToast>['showToast']",
+                "  openDialog: ReturnType<typeof useDialog>['openDialog']",
+                '}',
+                '',
+                'export const useDocServices = (): DocServices => {',
+                '  const { data } = useDocContext()',
+                '  const { showToast } = useToast()',
+                '  const { openDialog } = useDialog()',
+                '  return { docs: data.actions, showToast, openDialog }',
+                '}',
+                '',
+                '/**',
+                ' * « Enregistrer » (SaveDocument): created without a key, changed with one,',
+                ' * « Enregistré avec succès » either way. The document saved, the one the',
+                ' * server gives back; `false` when the server refuses, its reason shown;',
+                ' * nothing for no document.',
+                ' */',
+                'export const saveDocument = async <Shape extends FieldShape>(',
+                '  schema: Schema<Shape>,',
+                '  doc: Infer<Schema<Shape>> | undefined,',
+                '  { docs, showToast }: DocServices',
+                '): Promise<Infer<Schema<Shape>> | false | undefined> => {',
+                '  if (!doc) return undefined',
+                '  let saved: Infer<Schema<Shape>> | undefined',
+                '  try {',
+                '    saved = (doc as { _id?: unknown })._id ? await docs.update(schema, doc) : await docs.insert(schema, doc)',
+                '  } catch (error) {',
+                "    showToast(ErrorUtil.saveFailure(error), 'error')",
+                '    return false',
+                '  }',
+                "  showToast('core:forms.savedSuccessfully', 'success')",
+                '  return saved ?? doc',
+                '}',
+                '',
+                '/**',
+                ' * « Supprimer » (DeleteDocument): « Supprimer ce document ? » first, then',
+                ' * « Document supprimé ». True once deleted; `false` when cancelled or',
+                ' * refused, its reason shown; nothing for no document or one without a key.',
+                ' */',
+                'export const deleteDocument = async <Shape extends FieldShape>(',
+                '  schema: Schema<Shape>,',
+                '  doc: Infer<Schema<Shape>> | undefined,',
+                '  { docs, showToast, openDialog }: DocServices',
+                '): Promise<boolean | undefined> => {',
+                '  const id = (doc as { _id?: unknown } | undefined)?._id',
+                '  if (!doc || id === undefined || id === null) return undefined',
+                '  if (!(await confirmDocDelete(openDialog, SchemaUtil.labelOf(schema, doc)))) return false',
+                '  try {',
+                '    await docs.delete(schema, String(id))',
+                '  } catch (error) {',
+                "    showToast(ErrorUtil.saveFailure(error), 'error')",
+                '    return false',
+                '  }',
+                "  showToast('schema:data.deleted', 'success')",
+                '  return true',
+                '}'
+              ]
+
+
+
+              /**
+               * The lines of `src/server/main.ts`: the server of the minimal app, and
+               * the publications of the screens when they have some.
+               */
+              const serverMainOf = (publications: boolean): string[] => [
+                "import { createServer, Logger } from '@kogitec/core/server'",
+                "import { securityServerModule } from '@kogitec/security/server'",
+                '// Declaring the schemas registers them: the platform serves the documents',
+                '// of each one, which the lists and the forms read and write.',
+                "import '../common/entities'",
+                ...(publications ? ["// The publications the screens subscribe to.", "import './publications'"] : []),
+                '',
+                '// `security` brings `socket` and `schema` with it. Listens on PORT, else',
+                '// 8081; MongoDB and the sign-in are optional in development.',
+                'createServer({ modules: [securityServerModule] }).catch((error: unknown) => {',
+                '  const message = error instanceof Error ? error.message : String(error)',
+                '  Logger.error(`server not started: ${message}`)',
+                '  process.exit(1)',
+                '})'
+              ]
+
+
+              /**
+               * The fields and the relations of an entity, with those of the entities
+               * it extends first (`Platform:Doc` aside: `docSchema` brings its `_id`). A
+               * name already read is skipped. A relation that names its opposite is
+               * not kept in the document: it is read from the other side.
+               */
+              function featuresOf(pattern: any, entity: any): any[] {
+                const doc = e('Platform:Doc')
+                const lineage: any[] = []
+                for (let x = entity; x && x !== doc && !lineage.includes(x); x = x.extends) lineage.unshift(x)
+                const names: string[] = []
+                const features: any[] = []
+                for (const x of lineage) {
+                  for (const feature of [...(x.fields ?? []), ...(x.relations ?? [])]) {
+                    if (names.includes(feature.name)) continue
+                    names.push(feature.name)
+                    if (feature.opposite) continue
+                    features.push(feature)
+                  }
+                }
+                return features
+              }
+
+
+              /** The key of a feature in its document: `clientId` for the
+              relation `client`. */
+
+              function keyOf(pattern: any, feature: any): string {
+                const name = pattern.camelOf(feature.name)
+                const isRelation = feature.instanceOf?._inherits(e('Platform:EntityRelation'))
+                if (!isRelation || feature.composite) return name
+                return name + (feature.multiple ? 'Ids' : 'Id')
+              }
+
+
+              /**
+               * The entities in the order of their declaration: an entity after those
+               * its fields refer to. A cycle of references cannot be declared: the
+               * relation that closes it is skipped and the server log says so. Each
+               * written field keeps its column (`columnOf`): a field skipped, by a cycle
+               * or by `schemaFieldOf`, has none.
+               */
+              function declarationOrder(pattern: any, entities: any[]): {
+              entity: any; lines: string[]; columns: [string, string][] }[] {
+                const done: any[] = []
+                const visiting: any[] = []
+                const out: { entity: any; lines: string[]; columns: [string, string][] }[] = []
+                const visit = (entity: any) => {
+                  if (done.includes(entity)) return
+                  visiting.push(entity)
+                  const lines: string[] = []
+                  const columns: [string, string][] = []
+                  for (const feature of featuresOf(pattern, entity)) {
+                    const target = feature.instanceOf?._inherits(e('Platform:EntityRelation')) ? feature.type : undefined
+                    if (target && entities.includes(target) && !done.includes(target)) {
+                      if (visiting.includes(target)) {
+                        log.warning(`${feature._path()}: a cycle of references, the relation is skipped`)
+                        continue
+                      }
+                      visit(target)
+                    }
+                    const field = pattern.schemaFieldOf(feature)
+                    if (!field) continue
+                    const key = keyOf(pattern, feature)
+                    lines.push(`    ${key}: ${field}`)
+                    const column = columnOf(feature)
+                    if (column !== key) columns.push([key, column])
+                  }
+                  visiting.splice(visiting.indexOf(entity), 1)
+                  done.push(entity)
+                  out.push({ entity, lines, columns })
+                }
+                entities.forEach(visit)
+                return out
+              }
+
+
+              /** A name of the base, when it is a text that is not blank,
+              without its
+
+              edge spaces (`named` of `describeEntity` in the platform). */
+
+              function named(value: any): string | undefined {
+                return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+              }
+
+
+              /**
+               * The column the platform reads for a field or a relation kept in its
+               * document (PLAT-1460 rule 6; `mapping.columns?.[field] ?? field` of
+               * `postgresTables.ts`, and `sqlOf` of `buildSchemas`): its column when it
+               * names one, else the name the platform keeps it under, as the model
+               * writes it — the field's name, the relation's name and `Id` or `Ids`
+               * for a relation kept by its key (`storedName`), the relation's name for a
+               * composite one.
+               */
+              function columnOf(feature: any): string {
+                const column = named(feature.column)
+                if (column) return column
+                const isRelation = feature.instanceOf?._inherits(e('Platform:EntityRelation'))
+                if (!isRelation || feature.composite) return feature.name
+                return feature.name + (feature.multiple ? 'Ids' : 'Id')
+              }
+
+
+              /**
+               * Where a document that names its table lives (PLAT-1460), as `sqlOf` of
+               * `buildSchemas` in the platform says it: its own table, never inherited,
+               * the column of its key when it names one, and the columns of its written
+               * fields that differ from their key in the schema. A sub-document has no
+               * table. Unlike its twin, it writes no column for a relation the schema
+               * leaves out (a target without a schema, a composite to a document): the
+               * platform ignores such a column anyway.
+               */
+              function sqlOf(pattern: any, entity: any, columns: [string,
+              string][]): { table: string; key?: string; columns: [string,
+              string][] } | undefined {
+                if (!pattern.isDocument(entity)) return undefined
+                const table = named(entity.table)
+                if (!table) return undefined
+                const key = named(entity.keyColumn)
+                return { table, ...(key ? { key } : {}), columns }
+              }
+
+
+              /** The four rights of a schema, in the order the platform checks
+              them, and
+
+              the property of an entity that lists the roles of each. */
+
+              const RIGHTS: [string, string][] = [
+                ['read', 'readRoles'],
+                ['create', 'createRoles'],
+                ['update', 'updateRoles'],
+                ['delete', 'deleteRoles']
+              ]
+
+
+              /**
+               * The rights on the documents of an entity (PLAT-1460, `accessOf` of the
+               * platform, PLAT-1100 R8): those of the first entity, itself then the one
+               * it extends and so on, that lists a role for at least one right. A right
+               * it does not list is given to nobody. None at all: no rights are written.
+               */
+              function accessOf(entity: any): [string, string[]][] | undefined {
+                const seen: any[] = []
+                for (let x = entity; x && !seen.includes(x); x = x.extends) {
+                  seen.push(x)
+                  const access: [string, string[]][] = []
+                  for (const [right, property] of RIGHTS) {
+                    const value = x[property]
+                    const roles = Array.isArray(value) ? value.filter((role: any) => typeof role === 'string' && role !== '') : []
+                    if (roles.length) access.push([right, roles])
+                  }
+                  if (access.length) return access
+                }
+                return undefined
+              }
+
+
+              /** A key of an object literal: as it is when it is a name, else
+              quoted. */
+
+              function keyText(key: string): string {
+                return /^[A-Za-z_$][\w$]*$/.test(key) ? key : quoted(key)
+              }
+
+
+              /** Lines of an object literal's entries, each but the last with a
+              comma. */
+
+              function withCommas(entries: string[][]): string[] {
+                return entries.flatMap((lines, i) =>
+                  i < entries.length - 1 ? [...lines.slice(0, -1), `${lines[lines.length - 1]},`] : lines
+                )
+              }
+
+
+              /**
+               * The meta of a schema: one line as before for an entity without rights
+               * and without a table (the shop does not change); otherwise one line per
+               * entry, with `access`, then `storage` and `sql` (PLAT-1460).
+               */
+              function metaOf(pattern: any, entity: any, namespace: string,
+              name: string, columns: [string, string][]): string[] {
+                const access = accessOf(entity)
+                const sql = sqlOf(pattern, entity, columns)
+                if (!access && !sql) return [`  meta: { namespace: '${namespace}', name: '${name}', skipTranslation: true }`]
+                const entries: string[][] = [[`    namespace: '${namespace}'`], [`    name: '${name}'`], ['    skipTranslation: true']]
+                if (access) {
+                  const rights = access.map(([right, roles]) => `${right}: [${roles.map(quoted).join(', ')}]`)
+                  entries.push([`    access: { ${rights.join(', ')} }`])
+                }
+                if (sql) {
+                  entries.push(["    storage: 'postgres'"])
+                  const inner: string[][] = [[`      table: ${quoted(sql.table)}`]]
+                  if (sql.key) inner.push([`      key: ${quoted(sql.key)}`])
+                  if (sql.columns.length) {
+                    inner.push([
+                      '      columns: {',
+                      ...withCommas(sql.columns.map(([key, column]) => [`        ${keyText(key)}: ${quoted(column)}`])),
+                      '      }'
+                    ])
+                  }
+                  entries.push(['    sql: {', ...withCommas(inner), '    }'])
+                }
+                return ['  meta: {', ...withCommas(entries), '  }']
+              }
+
+
+              /**
+               * The lines of `src/common/entities.ts`: one schema per entity, a
+               * `docSchema` for a document and a `schema` for a sub-document, and its
+               * type. The labels are the names of the fields, as for an entity
+               * modelled in Metaltura (`skipTranslation`). The meta says the rights and,
+               * for a document that names its table, where it lives (`metaOf`).
+               */
+              function entitiesOf(pattern: any, model: any): string[] {
+                const namespace = pattern.namespaceOf(model)
+                const declared = declarationOrder(pattern, pattern.entitiesOf(model))
+                const blocks: string[][] = declared.map(({ entity, lines, columns }) => {
+                  const name = pattern.pascalOf(entity.name)
+                  const factory = pattern.isDocument(entity) ? 'docSchema' : 'schema'
+                  const fields = lines.length === 0
+                    ? ['  fields: {},']
+                    : ['  fields: {', ...lines.map((line, i) => (i < lines.length - 1 ? `${line},` : line)), '  },']
+                  return [
+                    `export const ${name} = ${factory}({`,
+                    `  name: '${name}',`,
+                    ...fields,
+                    ...metaOf(pattern, entity, namespace, name, columns),
+                    '})',
+                    `export type ${name} = Infer<typeof ${name}>`
+                  ]
+                })
+                const text = blocks.flat().join('\n')
+                const used = ['array', 'boolean', 'date', 'dateTime', 'decimal', 'docSchema', 'enumField', 'json', 'localDate', 'long', 'nested', 'number', 'optional', 'refString', 'schema', 'string', 'time']
+                  .filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))
+                return [
+                  '// The entities of the application: one schema per modelled entity.',
+                  '// Generated from the model: change the model, not this file.',
+                  'import {',
+                  ...used.map((fn) => `  ${fn},`),
+                  '  type Infer',
+                  "} from '@kogitec/schema/common'",
+                  ...blocks.flatMap((block) => ['', ...block])
+                ]
+              }
+          - name: entitiesOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: model
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Container
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Platform:Entity
+            code: |
+              /**
+               * Every entity a platform application employs (PLAT-1459 C1), each
+               * once, in this order:
+               * 1. the modelled entities of its model, those in packages included,
+               *    in reading order (PLAT-718);
+               * 2. then the entities its modules name in a written value, module
+               *    after module, depth first: the entity of a screen drawn in
+               *    another model (`Match2ride:Event`);
+               * 3. then the entities their relations target, step by step, those
+               *    the entities they extend hold included.
+               * `Platform:Doc` is never in it: the platform brings it.
+               */
+              export default function (model) {
+                const entityClass = e('Platform:Entity')
+                if (!entityClass) {
+                  throw new Error('Platform:Entity not found: Platform is not loaded')
+                }
+                const doc = e('Platform:Doc')
+                const asList = (value: any): any[] =>
+                  Array.isArray(value) ? value : value ? [value] : []
+                const isEntity = (element: any): boolean =>
+                  !!element?.instanceOf?._inherits?.(entityClass)
+                const entities: any[] = []
+                const keep = (element: any): void => {
+                  if (!isEntity(element) || element === doc) return
+                  if (!entities.includes(element)) entities.push(element)
+                }
+
+                // 1. The entities of the model.
+                const collect = (container: any): void => {
+                  for (const element of container.elements ?? []) {
+                    if (isEntity(element)) keep(element)
+                    else if (Array.isArray(element.elements)) collect(element)
+                  }
+                }
+                collect(model)
+
+                // 2. The entities a value of a module names: an element value
+                // holds them in `value`, or in `contained`.
+                const partsOf = (element: any): any[] => {
+                  const parts: any[] = []
+                  for (const property of element.instanceOf?._getProperties?.() ?? []) {
+                    if (!property.isRelation?.() || !property.composite) continue
+                    parts.push(...asList(element[property.name]))
+                  }
+                  return parts
+                }
+                const visit = (element: any): void => {
+                  asList(element.contained).forEach(keep)
+                  asList(element.value).forEach(keep)
+                  partsOf(element).forEach(visit)
+                }
+                this.modulesOf(model).forEach(visit)
+
+                // 3. The entities their relations target, step by step: the relations
+                // of the entities it extends too, `Platform:Doc` aside, since
+                // `featuresOf` writes them in its schema.
+                for (let i = 0; i < entities.length; i++) {
+                  const lineage: any[] = []
+                  for (let x = entities[i]; x && x !== doc && !lineage.includes(x); x = x.extends) {
+                    lineage.push(x)
+                  }
+                  for (const x of lineage) {
+                    for (const relation of asList(x.relations)) {
+                      keep(relation.type)
+                    }
+                  }
+                }
+                return entities
+              }
+          - name: modulesOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: model
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Container
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Platform:Module
+            code: |
+              /**
+               * The modules of a platform application (PLAT-711): the `Platform:Module` at
+               * the root of its model, in reading order.
+               */
+              export default function (model) {
+                const moduleClass = e('Platform:Module')
+                const elements: any[] = model.elements ?? []
+                return elements.filter((element: any) => element.instanceOf?._inherits(moduleClass))
+              }
+          - name: namespaceOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: model
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Container
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The namespace of the application: the name of its first module in
+               * camelCase (`boutique`), else the name of its model. The schemas carry
+               * it, and the texts of the application live under it.
+               */
+              export default function (model) {
+                const first = this.modulesOf(model)[0]
+                return this.camelOf(first ? first.name : model.name)
+              }
+          - name: isDocument
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * True when the chain of `extends` of an entity reaches `Platform:Doc`: the
+               * entity is a document, with its collection and its `_id` (PLAT-718).
+               */
+              export default function (entity) {
+                const doc = e('Platform:Doc')
+                const seen: any[] = []
+                for (let current: any = entity; current && !seen.includes(current); current = current.extends) {
+                  if (current === doc) return true
+                  seen.push(current)
+                }
+                return false
+              }
+          - name: schemaFieldOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: feature
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Feature
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The schema field of a field or a relation of a modelled entity, as
+               * TypeScript (PLAT-718, as `buildSchemas` of the platform does it):
+               * - a field: `string()`, `number()`, `boolean()`, `date()` after its
+               *   type, `enumField([...])` for a list of values, and the six sorts of an
+               *   existing base (PLAT-1460, as `toField` of the platform does it):
+               *   `long()`, `decimal({ scale })` (its scale when it is a whole number,
+               *   0 or more), `localDate()`, `dateTime()`, `time()`, `json()`;
+               * - a relation kept in its document: the key of the document it points
+               *   to, `refString(Client)`, with the meta the platform reads (`ref`,
+               *   `relation`); a composite relation: the sub-document,
+               *   `nested(Ligne)`;
+               * then a list of them when it is multiple (one at least when it is also
+               * mandatory), and optional unless mandatory. An empty text when the
+               * pattern cannot write it: a type it does not know, a relation to a
+               * document kept in place or a key to a sub-document. The server log
+               * says which, with the path of the element.
+               */
+              export default function (feature) {
+                const f: any = feature
+                let one: string
+                if (f.instanceOf?._inherits(e('Platform:EntityRelation'))) {
+                  const target = this.pascalOf(f.type?.name ?? '')
+                  if (!f.type) {
+                    log.warning(`${f._path()}: the relation has no entity, skipped`)
+                    return ''
+                  }
+                  if (!!f.composite === this.isDocument(f.type)) {
+                    const kind = f.composite ? 'a document kept in place' : 'a key to a sub-document'
+                    log.warning(`${f._path()}: ${kind} is not written, skipped`)
+                    return ''
+                  }
+                  one = f.composite ? `nested(${target})` : `refString(${target})`
+                } else {
+                  const type = f.type
+                  const values: string[] = type?.instanceOf?._inherits(e('Core:Enum'))
+                    ? [...(type.values ?? [])]
+                    : []
+                  const primitives: Record<string, string> = {
+                    'Core:String': 'string()',
+                    'Core:Number': 'number()',
+                    'Core:Boolean': 'boolean()',
+                    'Core:Date': 'date()',
+                    'Platform:Long': 'long()',
+                    'Platform:LocalDate': 'localDate()',
+                    'Platform:DateTime': 'dateTime()',
+                    'Platform:Time': 'time()',
+                    'Platform:Json': 'json()'
+                  }
+                  const path = type?._path?.() ?? ''
+                  if (values.length > 0) {
+                    one = `enumField([${values.map((v) => `'${v}'`).join(', ')}])`
+                  } else if (path === 'Platform:Decimal') {
+                    // Its scale counts only when it is a whole number, 0 or more.
+                    one = Number.isInteger(f.scale) && f.scale >= 0 ? `decimal({ scale: ${f.scale} })` : 'decimal()'
+                  } else if (primitives[path]) {
+                    one = primitives[path]
+                  } else {
+                    log.warning(`${f._path()}: the type ${path || '(none)'} is not written, skipped`)
+                    return ''
+                  }
+                }
+                let shaped = f.multiple ? `array(${one})${f.mandatory ? '.min(1)' : ''}` : one
+                if (f.instanceOf?._inherits(e('Platform:EntityRelation')) && !f.composite) {
+                  const target = this.pascalOf(f.type.name)
+                  shaped = `${shaped}.withMeta({ ref: ${target}, relation: '${this.camelOf(f.name)}' })`
+                }
+                return f.mandatory ? shaped : `optional(${shaped})`
+              }
+          - name: jsxOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: element
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Element
+              - name: namespace
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: indent
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Number
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * A modelled component as JSX (Q1, choice 1), at `indent` spaces, its
+               * children two spaces deeper. The element is a placed component
+               * (`Platform:component.ComponentInstance`, PLAT-1399 P3), written under the
+               * name of the component it places and with its values:
+               * - a component of the catalogue (`PlatformComponents:layout.Page`) by its
+               *   name, each value a prop: a translated text as the key of its text
+               *   (`'boutique:…'`), a style as an object, a zone as JSX, a list of
+               *   values as its text, a number or a yes/no as such;
+               * - a value read or computed (G2 of PLAT-1046) as the variable it reads —
+               *   a state, a prop of the composition, a field of the document a state
+               *   holds — or as the call of the constant its expression became, with
+               *   `scope`; a translated text read or computed is the same text in both
+               *   languages (`asText`);
+               * - an event as a function that plays its actions in order and stops when
+               *   one gives `false`, as `runActions`: « choisir » (`SetState`), « vider »
+               *   (`ClearState`), « lever un événement » (`RaiseEvent`), « enregistrer »
+               *   (`SaveDocument`, the draft of the form on its submission, then the
+               *   document saved for the actions after it) and « supprimer »
+               *   (`DeleteDocument`, once confirmed); an action it does not write stops
+               *   the ones after it, and the server log says so;
+               * - a state (`data.State`) and a subscription (`data.Subscription`) as
+               *   nothing: the component written for the composition or the page holds
+               *   them;
+               * - a form (`data.Form`) as `SchemaForm` on the document it reads, keyed by
+               *   its key — and by the times its state was emptied —, its field controls
+               *   (`data.EntityFieldControl`) as `DocFieldControl` on the key of the field;
+               * - a condition (`logic.If`) as a conditional expression between braces;
+               * - a `Table` that shows a list (`items`) as the `Table` of the platform,
+               *   each cell written as the platform writes it (`formatCell`);
+               * - a card of a composition (PLAT-950) as the component the project
+               *   writes for the composition, with the values of the card.
+               * The names it gives — a state and its setter, the constant of an
+               * expression — are the ones `compositionOf` and `pageOf` declare. An
+               * element the pattern cannot write gives an empty text, and the server
+               * log says so with its path.
+               */
+              export default function (element, namespace, indent) {
+                const el: any = element
+                const pad = ' '.repeat(indent)
+                const quote = (text: string): string =>
+                  text.includes("'") || text.includes('\n') ? `{${JSON.stringify(text)}}` : `'${text}'`
+                const textOf = (text: any): string | undefined => {
+                  const fr = typeof text?.fr === 'string' ? text.fr : ''
+                  const en = typeof text?.en === 'string' ? text.en : ''
+                  return fr || en ? `'${namespace}:${this.textKeyOf(text)}'` : undefined
+                }
+                const sidesOf = (sides: any): string | undefined => {
+                  if (!sides) return undefined
+                  const all = typeof sides.all === 'number' ? sides.all : undefined
+                  const own = ['top', 'right', 'bottom', 'left'].filter((s) => typeof sides[s] === 'number')
+                  if (own.length === 0) return all === undefined ? undefined : String(all)
+                  const parts = ['top', 'right', 'bottom', 'left']
+                    .map((s) => [s, own.includes(s) ? sides[s] : all])
+                    .filter(([, v]) => v !== undefined)
+                    .map(([s, v]) => `${s}: ${v}`)
+                  return `{ ${parts.join(', ')} }`
+                }
+                const lengthOf = (value: any): string | undefined => {
+                  if (typeof value !== 'string' || !/^\d+(\.\d+)?%?$/.test(value)) return undefined
+                  return value.endsWith('%') ? `'${value}'` : value
+                }
+                const styleOf = (style: any): string | undefined => {
+                  if (!style) return undefined
+                  const parts = [
+                    ['margin', sidesOf(style.margin)],
+                    ['padding', sidesOf(style.padding)],
+                    ['width', lengthOf(style.width)],
+                    ['height', lengthOf(style.height)]
+                  ].filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${v}`)
+                  return parts.length ? `{{ ${parts.join(', ')} }}` : undefined
+                }
+                const asList = (value: any): any[] => (Array.isArray(value) ? value : value ? [value] : [])
+                const isA = (x: any, path: string): boolean => {
+                  const clazz = e(path)
+                  return !!clazz && !!x?.instanceOf && (x.instanceOf === clazz || !!x.instanceOf._inherits?.(clazz))
+                }
+                const pascal = (name: string): string => this.pascalOf(name)
+                const camel = (name: string): string => this.camelOf(name)
+                // The value the placed component gives a property, by the name of the property.
+                const valueOf = (name: string): any =>
+                  asList(el.values).find((value: any) => value.property?.name === name)
+                // The elements of the model a value names, or holds.
+                const elementsOf = (value: any): any[] => {
+                  const contained = asList(value?.contained)
+                  return contained.length ? contained : asList(value?.value)
+                }
+                const zoneOf = (name: string): any[] => asList(valueOf(name)?.children)
+                const childrenOf = (elements: any[], depth: number): string[] =>
+                  elements.map((child: any) => this.jsxOf(child, namespace, depth)).filter((t: string) => t)
+                // A long tag, or one whose prop spans lines, has a prop per line.
+                const tag = (name: string, attrs: string[], children: string[], at = pad): string => {
+                  const inline = `${at}<${name}${attrs.map((a) => ` ${a}`).join('')}`
+                  const open = (inline.length <= 100 || attrs.length < 2) && !attrs.some((a) => a.includes('\n'))
+                    ? inline
+                    : [`${at}<${name}`, ...attrs.map((a) => `${at}  ${a.split('\n').join('\n  ')}`)].join('\n')
+                  if (children.length === 0) return `${open} />`
+                  return [`${open}>`, ...children, `${at}</${name}>`].join('\n')
+                }
+
+                // The composition, or the page of a route, the element is drawn in: the
+                // component written for it holds its states and builds its `scope`.
+                let holder: any
+                for (let x: any = el; x; x = x._getComposer?.()) {
+                  if (isA(x, 'Platform:component.Composition')) {
+                    holder = x
+                    break
+                  }
+                  if (isA(x._getComposer?.(), 'Platform:Route')) {
+                    holder = x
+                    break
+                  }
+                }
+                const route: any = holder && !isA(holder, 'Platform:component.Composition') ? holder._getComposer() : undefined
+                // Everything the holder draws, depth first.
+                const treeOf = (x: any): any[] => {
+                  const parts: any[] = []
+                  for (const property of x.instanceOf?._getProperties?.() ?? []) {
+                    if (!property.isRelation?.() || !property.composite) continue
+                    parts.push(...asList(x[property.name]))
+                  }
+                  return [x, ...parts.flatMap(treeOf)]
+                }
+                const isState = (x: any): boolean =>
+                  isA(x, 'Platform:component.ComponentInstance') && x.component?._path?.() === 'PlatformComponents:data.State'
+                const states: any[] = holder ? treeOf(holder.content ?? holder).filter(isState) : []
+                // The constant of an expression: the placed component, then the value,
+                // after the route for a page — the pages of a module share its file.
+                const constantOf = (owner: any, value: any): string => {
+                  const own = `${pascal(owner.name)}${pascal(value.name)}`
+                  return route ? `${camel(route.name)}${own}` : `${camel(owner.name)}${pascal(value.name)}`
+                }
+                // The entity of a state, and whether it holds a field of it.
+                const entityOf = (state: any): any =>
+                  elementsOf(asList(state.values).find((value: any) => value.property?.name === 'type'))[0]
+                const isMultiple = (state: any): boolean =>
+                  asList(state.values).find((value: any) => value.property?.name === 'multiple')?.value === true
+                const holds = (entity: any, feature: any): boolean => {
+                  const seen: any[] = []
+                  for (let x = entity; x && !seen.includes(x); x = ([] as any[]).concat(x.extends ?? [])[0]) {
+                    if (x === feature._getComposer?.()) return true
+                    seen.push(x)
+                  }
+                  return false
+                }
+                // What a source reads (readSource of the platform): a state, a property
+                // of the composition, or a field of the document the nearest state of its
+                // entity holds — the last one, a single document.
+                const sourceText = (source: any): string | undefined => {
+                  if (isState(source)) return camel(source.name)
+                  if (holder && source._getComposer?.() === holder) return camel(source.name)
+                  if (isA(source._getComposer?.(), 'Platform:Entity')) {
+                    const state = [...states].reverse().find((s: any) => !isMultiple(s) && holds(entityOf(s), source))
+                    if (state) {
+                      const isRelation = isA(source, 'Platform:EntityRelation') && !source.composite
+                      const key = isRelation ? `${camel(source.name)}${source.multiple ? 'Ids' : 'Id'}` : camel(source.name)
+                      return `${camel(state.name)}?.${key}`
+                    }
+                  }
+                  log.warning(`${el._path()}: ${source._path?.() ?? '(none)'} is out of reach, not written`)
+                  return undefined
+                }
+                // What a value reads or computes, as TypeScript; nothing for a value written.
+                const readOf = (value: any): string | undefined => {
+                  if (value?.expression) return `${constantOf(el, value)}(scope)`
+                  if (value?.source) return sourceText(value.source) ?? 'undefined'
+                  return undefined
+                }
+                // The states « vider » empties: a form that reads one is keyed by the
+                // times it was emptied (`<state>Cleared`, which `heldOf` declares).
+                const cleared: any[] = holder
+                  ? treeOf(holder.content ?? holder)
+                      .flatMap((part: any) => asList(part.actions))
+                      .filter((action: any) => action.instanceOf?.name === 'ClearState' && action.state)
+                      .map((action: any) => action.state)
+                  : []
+                // The schema type of the entity of a state that holds documents.
+                const schemaOf = (state: any): string | undefined => {
+                  const entity = entityOf(state)
+                  return isA(entity, 'Platform:Entity') ? pascal(entity.name) : undefined
+                }
+                // The function of an event: its actions, in order (runActions). It stops
+                // with `false` for an event of a card, which the « lever » of the
+                // composition reads; with nothing for an event of the platform.
+                const handlerOf = (value: any, event: string, card = false): string | undefined => {
+                  const payload = event === 'onClick' ? 'undefined' : 'value'
+                  const stop = card ? 'return false' : 'return'
+                  const submission = event === 'onSubmit' && component?.name === 'Form'
+                  const lines: string[] = []
+                  for (const action of asList(value.actions)) {
+                    const kind = action.instanceOf?.name
+                    const target = action.state ?? action.event
+                    if (action.instanceOf?._path?.() !== `Platform:actions.${kind}`) {
+                      log.warning(`${action._path()}: not an action, the actions after it are not written`)
+                      break
+                    }
+                    const schema = states.includes(target) ? schemaOf(target) : undefined
+                    if (kind === 'SetState' && states.includes(target)) {
+                      lines.push(`set${pascal(target.name)}(${payload})`)
+                    } else if (kind === 'ClearState' && states.includes(target)) {
+                      lines.push(`set${pascal(target.name)}(undefined)`)
+                      lines.push(`set${pascal(target.name)}Cleared((n) => n + 1)`)
+                    } else if (kind === 'RaiseEvent' && holder && target?._getComposer?.() === holder) {
+                      lines.push(`if ((await ${camel(target.name)}?.(${payload})) === false) ${stop}`)
+                    } else if (kind === 'SaveDocument' && schema) {
+                      // On the submission of a form, the draft; the state then holds the
+                      // document saved, which the actions after it receive (C9).
+                      const name = camel(target.name)
+                      lines.push('{')
+                      lines.push(`  const saved = await saveDocument(${schema}, ${submission ? payload : name}, services)`)
+                      lines.push(`  if (saved === false) ${stop}`)
+                      if (submission) lines.push('  if (saved) {', `    set${pascal(target.name)}(saved)`, `    ${payload} = saved`, '  }')
+                      else lines.push(`  if (saved && !${name}?._id) set${pascal(target.name)}(saved)`)
+                      lines.push('}')
+                    } else if (kind === 'DeleteDocument' && schema) {
+                      lines.push('{')
+                      lines.push(`  const deleted = await deleteDocument(${schema}, ${camel(target.name)}, services)`)
+                      lines.push(`  if (deleted === false) ${stop}`)
+                      lines.push(`  if (deleted) set${pascal(target.name)}(undefined)`)
+                      lines.push('}')
+                    } else {
+                      log.warning(`${action._path()}: the action ${kind} is not written, the actions after it are not either`)
+                      break
+                    }
+                  }
+                  if (lines.length === 0) return undefined
+                  const params = payload === 'value' ? '(value)' : '()'
+                  return `{async ${params} => {\n${lines.map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}}`
+                }
+
+                const component: any = isA(el, 'Platform:component.ComponentInstance') ? el.component : undefined
+                if (!component) {
+                  log.warning(`${el._path()}: not a placed component, skipped`)
+                  return ''
+                }
+
+                // A card of a composition: the component written for the composition.
+                if (isA(component, 'Platform:component.Composition')) {
+                  const attrs: string[] = []
+                  for (const property of asList(component.properties)) {
+                    const value = valueOf(property.name)
+                    if (!value) continue
+                    const name = this.camelOf(property.name)
+                    const vocation = property.instanceOf?.name
+                    if (vocation === 'EventProperty') {
+                      const handler = handlerOf(value, name, true)
+                      if (handler) attrs.push(`${name}=${handler}`)
+                      continue
+                    }
+                    const read = readOf(value)
+                    if (read) {
+                      attrs.push(`${name}={${read}}`)
+                      continue
+                    }
+                    const written = value.value
+                    if (vocation === 'I18nTextProperty') {
+                      const text = textOf(written)
+                      if (text) attrs.push(`${name}=${text}`)
+                    } else if (vocation === 'ElementProperty') {
+                      const entity = elementsOf(value)[0]
+                      if (entity?.instanceOf?._inherits?.(e('Platform:Entity'))) attrs.push(`${name}={${this.pascalOf(entity.name)}}`)
+                      else log.warning(`${el._path()}: the value of ${property.name} is not written`)
+                    } else if (typeof written === 'string') attrs.push(`${name}=${quote(written)}`)
+                    else if (typeof written === 'number') attrs.push(`${name}={${written}}`)
+                    else if (typeof written === 'boolean') attrs.push(written ? name : `${name}={false}`)
+                    else log.warning(`${el._path()}: the value of ${property.name} is not written`)
+                  }
+                  return tag(this.pascalOf(component.name), attrs, [])
+                }
+
+                const inCatalogue = component._getModel?.()?.name === 'PlatformComponents'
+                const pkg = component._getComposer?.()?.name
+
+                // A state, a subscription: the component written for its composition or
+                // its page holds it.
+                if (inCatalogue && pkg === 'data' && ['State', 'Subscription'].includes(component.name)) return ''
+
+                // A form (PLAT-1293): the draft of the document it reads, a new one when
+                // it reads nothing, its controls chosen by the type of each field; its
+                // submission plays `onSubmit` with the draft, whose actions show their
+                // own messages (`quiet`). Keyed by the key of the document, another
+                // document starts it again; « vider » too (E5, E9).
+                if (inCatalogue && pkg === 'data' && component.name === 'Form') {
+                  const value = valueOf('document')
+                  const source = value?.source
+                  const entity = isState(source) ? entityOf(source) : source?._getComposer?.() === holder ? source?.entity : undefined
+                  const read = readOf(value)
+                  if (!read || !isA(entity, 'Platform:Entity')) {
+                    log.warning(`${el._path()}: the form reads no document of an entity, skipped`)
+                    return ''
+                  }
+                  const fresh = isState(source) && cleared.includes(source) ? `\`new:\${${camel(source.name)}Cleared}\`` : "'new'"
+                  const attrs = [
+                    `key={String(${read}?._id ?? ${fresh})}`,
+                    `schema={${pascal(entity.name)}}`,
+                    `entity={${read}}`,
+                    'controlComponent={DocFieldControl}',
+                    'quiet',
+                    'emptyTextIsMissing'
+                  ]
+                  const submit = valueOf('onSubmit') ? handlerOf(valueOf('onSubmit'), 'onSubmit') : undefined
+                  if (submit) attrs.push(`onSubmit=${submit}`)
+                  const style = styleOf(valueOf('style')?.value)
+                  if (style) attrs.push(`style=${style}`)
+                  return tag('SchemaForm', attrs, childrenOf(zoneOf('children'), indent + 2))
+                }
+
+                // A field control (PLAT-1293 CF1): the control of its field, under the
+                // key the document keeps it (`clientId` for the link `client`).
+                if (inCatalogue && pkg === 'data' && component.name === 'EntityFieldControl') {
+                  const feature = elementsOf(valueOf('field'))[0]
+                  const isRelation = isA(feature, 'Platform:EntityRelation')
+                  if (!feature || (isRelation && feature.composite)) {
+                    log.warning(`${el._path()}: a field control without a field, or on a composite link, is not written, skipped`)
+                    return ''
+                  }
+                  const key = isRelation ? `${camel(feature.name)}${feature.multiple ? 'Ids' : 'Id'}` : camel(feature.name)
+                  const control = tag('DocFieldControl', [`name='${key}'`], [], pad)
+                  const style = styleOf(valueOf('style')?.value)
+                  if (!style) return control
+                  return tag('Column', [`style=${style}`], [tag('DocFieldControl', [`name='${key}'`], [], `${pad}  `)])
+                }
+
+                // A condition: its children when it holds, else its zone `else`
+                // (conditionHolds: a value that is not a boolean holds when it is not empty).
+                if (inCatalogue && pkg === 'logic' && component.name === 'If') {
+                  const value = valueOf('condition')
+                  const read = readOf(value)
+                  const condition = read
+                    ? `holds(${read})`
+                    : typeof value?.value === 'boolean'
+                      ? String(value.value)
+                      : 'false'
+                  const branch = (elements: any[]): string => {
+                    const lines = childrenOf(elements, indent + 4)
+                    return lines.length ? `(\n${pad}  <>\n${lines.join('\n')}\n${pad}  </>\n${pad})` : 'null'
+                  }
+                  return `${pad}{${condition} ? ${branch(zoneOf('children'))} : ${branch(zoneOf('else'))}}`
+                }
+
+                // A table that shows a list (PLAT-1008): each column the value its name
+                // gives in the row, written as the platform writes a cell; the row lit is
+                // the one whose key `selected` gives; a click plays `onSelect`.
+                if (inCatalogue && component.name === 'Table') {
+                  const rows = readOf(valueOf('items'))
+                  const columns = zoneOf('columns')
+                  if (!rows || columns.length === 0) {
+                    log.warning(`${el._path()}: a Table without a list or without a column is not written, skipped`)
+                    return ''
+                  }
+                  const keyName = typeof valueOf('keyName')?.value === 'string' && valueOf('keyName').value ? valueOf('keyName').value : '_id'
+                  const member = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`)
+                  const cell = (name: string): string => `(row as unknown as Record<string, unknown>)${member(name)}`
+                  const attrs: string[] = [
+                    `columns={[\n${columns
+                      .map((column: any) => {
+                        const title = textOf(asList(column.values).find((v: any) => v.property?.name === 'title')?.value)
+                        return `${pad}  { name: '${column.name}', ${title ? `title: ${title}, ` : ''}render: (row) => formatCell(${cell(column.name)}, language) }`
+                      })
+                      .join(',\n')}\n${pad}]}`,
+                    `rows={${rows} ?? []}`,
+                    `getRowKey={(row, index) => String(${cell(keyName)} ?? index)}`
+                  ]
+                  const selected = readOf(valueOf('selected'))
+                  if (selected) attrs.push(`selectedKey={String((${selected} as unknown as Record<string, unknown> | undefined)?.${member(keyName).replace(/^\./, '')} ?? '')}`)
+                  const onSelect = valueOf('onSelect') ? handlerOf(valueOf('onSelect'), 'onSelect') : undefined
+                  if (onSelect) attrs.push(`onSelect=${onSelect}`)
+                  const style = styleOf(valueOf('style')?.value)
+                  if (style) attrs.push(`style=${style}`)
+                  return tag('Table', attrs, [])
+                }
+
+                // A component of the platform, by the name of its component.
+                const CORE = ['Row', 'Column', 'Grid', 'Page', 'Section', 'FormLayout', 'Toolbar', 'Divider', 'Button', 'Text', 'Tabs', 'Tab']
+                const name = component.name
+                if (!inCatalogue || !CORE.includes(name)) {
+                  log.warning(`${el._path()}: the component ${component._path?.() || '(none)'} is not written, skipped`)
+                  return ''
+                }
+                const attrs: string[] = []
+                for (const property of asList(component.properties)) {
+                  const prop = property.name
+                  if (prop === 'children') continue
+                  const value = valueOf(prop)
+                  if (!value) continue
+                  const vocation = property.instanceOf?.name
+                  if (vocation === 'EventProperty') {
+                    const handler = handlerOf(value, prop)
+                    if (handler) attrs.push(`${prop}=${handler}`)
+                    continue
+                  }
+                  const read = readOf(value)
+                  if (read) {
+                    attrs.push(vocation === 'I18nTextProperty' ? `${prop}={asText(${read})}` : `${prop}={${read}}`)
+                    continue
+                  }
+                  const written = value.value
+                  if (vocation === 'I18nTextProperty') {
+                    const text = textOf(written)
+                    if (text) attrs.push(`${prop}=${text}`)
+                  } else if (vocation === 'StyleProperty') {
+                    const style = styleOf(written)
+                    if (style) attrs.push(`${prop}=${style}`)
+                  } else if (vocation === 'ZoneProperty') {
+                    const slot = childrenOf(asList(value.children), indent + 4)
+                    if (slot.length) attrs.push(`${prop}={\n${pad}  <>\n${slot.join('\n')}\n${pad}  </>\n${pad}}`)
+                  } else if (written === undefined || written === null || written === '') continue
+                  // A choice that is a number in the platform (`FormLayout` columns `'1'`).
+                  else if (vocation === 'EnumProperty' && typeof written === 'string' && /^\d+$/.test(written)) attrs.push(`${prop}={${written}}`)
+                  else if (typeof written === 'string') attrs.push(`${prop}=${quote(written)}`)
+                  else if (typeof written === 'number') attrs.push(`${prop}={${written}}`)
+                  else if (typeof written === 'boolean') attrs.push(written ? prop : `${prop}={false}`)
+                  else log.warning(`${el._path()}: the prop ${prop} is not written`)
+                }
+                return tag(name, attrs, childrenOf(zoneOf('children'), indent + 2))
+              }
+          - name: textKeyOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: element
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:I18nString
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The key of a translated text in the texts of the application, without
+               * its namespace: the path of the `Platform:I18nString` from its model, or from
+               * the package that holds it (`boutique.route.Client.entityScreen.title`).
+               * Two texts never share a key, and the key does not move while the model
+               * keeps its names, nor when the application moves into a package
+               * (PLAT-1157).
+               */
+              export default function (element) {
+                const live: any = element
+                // A text written as the value of a placed component takes the path of its
+                // value: the title of a card keeps the key it had (PLAT-1399 P3).
+                const composer: any = live._getComposer()
+                const owner: any = composer?.instanceOf?._inherits?.(e('Platform:component.PropertyValue'))
+                  ? composer
+                  : live
+                const path: string = owner._path()
+                let holder: any = owner._getComposer()
+                while (holder && !holder._isModel() && !holder._isPackage()) holder = holder._getComposer()
+                if (!holder || holder._isModel()) return path.slice(path.indexOf(':') + 1)
+                return path.slice(holder._path().length + 1)
+              }
+      - name: platformToCode
+        instanceOf: PlatformToCode:platform.PlatformToProject
+        source: Core:Container
+        target: FileSystem:SystemFolder
+        outputRelation: FileSystem:EntryContainer.entries
+  - name: CodePatternsClassDiagram
+    instanceOf: Diagram:core.Diagram
+    type: Uml:ClassDiagram
+    subject: PlatformToCode
+    nodes:
+      - name: CodeCodePattern
+        instanceOf: Diagram:core.Node
+        element: ApplicationToCode:code.CodePattern
+        x: -100
+        'y': -480
+        width: 200
+        height: 312
+      - name: PlatformPlatformToProject
+        instanceOf: Diagram:core.Node
+        element: PlatformToCode:platform.PlatformToProject
+        x: -100
+        'y': -40
+        width: 200
+        height: 160
+version: latest
+depends:
+  - Mapping
+  - FileSystem
+  - Platform
+  - Diagram
+  - Uml
+  - metaltura/application/ApplicationToCode@v2.1.0
