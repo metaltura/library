@@ -3862,7 +3862,7 @@ depends:
   - FileSystem
   - Diagram
   - Uml
-  - metaltura/application/Application@v2.1.0
-  - metaltura/application/ApplicationToCode@v2.1.0
-  - metaltura/spring/Spring@v2.1.0
-  - metaltura/angular/Angular@v2.1.0
+  - Application
+  - ApplicationToCode
+  - Spring
+  - Angular

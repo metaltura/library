@@ -369,5 +369,5 @@ depends:
   - Platform
   - Diagram
   - Uml
-  - metaltura/domain/Domain@v2.1.0
-  - metaltura/application/DomainToApplication@v2.1.0
+  - Domain
+  - DomainToApplication
