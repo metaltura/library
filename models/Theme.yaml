@@ -1,0 +1,576 @@
+name: Theme
+instanceOf: Core:Model
+elements:
+  - name: theme
+    instanceOf: Core:Package
+    elements:
+      - name: Mode
+        instanceOf: Core:Enum
+        values:
+          - dark
+          - light
+      - name: Fallback
+        instanceOf: Core:Enum
+        values:
+          - sans-serif
+          - serif
+          - monospace
+      - name: EditorBase
+        instanceOf: Core:Enum
+        values:
+          - vs
+          - vs-dark
+          - hc-black
+          - hc-light
+      - name: FontStyle
+        instanceOf: Core:Enum
+        values:
+          - bold
+          - italic
+      - name: Theme
+        instanceOf: Core:Class
+        icon: mui:Palette
+        color: '#6a1b9a'
+        extends:
+          - Core:RootElement
+        properties:
+          - name: label
+            instanceOf: Core:Relation
+            to: Theme:theme.Text
+            composite: true
+          - name: description
+            instanceOf: Core:Relation
+            to: Theme:theme.Text
+            composite: true
+          - name: mode
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.Mode
+          - name: default
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Boolean
+          - name: tokens
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Token
+            composite: true
+          - name: palette
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: typography
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: shape
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: transitions
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: components
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Override
+            composite: true
+          - name: editor
+            instanceOf: Core:Relation
+            to: Theme:theme.Editor
+            composite: true
+          - name: diagram
+            instanceOf: Core:Relation
+            to: Theme:theme.DiagramPalette
+            composite: true
+          - name: preview
+            instanceOf: Core:Relation
+            to: Theme:theme.Preview
+            composite: true
+          - name: logo
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+            format: svg
+          - name: partsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+            code: |
+              /**
+               * Splits a value of the theme into its parts, the one reading the
+               * validations and the mapper share (PLAT-1601): `{ parts }`, each
+               * part a `{ text }`, a `{ token }` (a token named between braces,
+               * `{divider}`) or a `{ token, alpha }` (`{alpha(neon, 0.18)}`) — or
+               * `{ error }`, the sentence of the Errors tab, when a brace is not
+               * closed or what it holds is neither a token nor alpha(…).
+               * Whether the token exists is checked by `errorsOf`.
+               */
+              export default function (value: string) {
+                const TOKEN = /^[A-Za-z_][A-Za-z0-9_-]*$/
+                const ALPHA = /^alpha\(\s*([A-Za-z_][A-Za-z0-9_-]*)\s*,\s*([^,()]*?)\s*\)$/
+                const text = value === undefined || value === null ? '' : String(value)
+                const parts: any[] = []
+                let buffer = ''
+                let at = 0
+                while (at < text.length) {
+                  const open = text.indexOf('{', at)
+                  if (open < 0) {
+                    buffer += text.slice(at)
+                    break
+                  }
+                  buffer += text.slice(at, open)
+                  const close = text.indexOf('}', open + 1)
+                  const inner = close < 0 ? '' : text.slice(open + 1, close)
+                  if (close < 0 || inner.includes('{')) {
+                    return { error: 'La valeur ouvre une accolade sans la fermer.' }
+                  }
+                  const cited = inner.trim()
+                  let part: any
+                  if (TOKEN.test(cited)) {
+                    part = { token: cited }
+                  } else {
+                    const alpha = ALPHA.exec(cited)
+                    const factor = alpha && alpha[2] !== '' ? Number(alpha[2]) : NaN
+                    if (!alpha || Number.isNaN(factor)) {
+                      return {
+                        error: `Entre accolades, « ${cited} » n'est ni un jeton ni alpha(<jeton couleur>, <facteur>).`
+                      }
+                    }
+                    part = { token: alpha[1], alpha: factor }
+                  }
+                  if (buffer !== '') parts.push({ text: buffer })
+                  buffer = ''
+                  parts.push(part)
+                  at = close + 1
+                }
+                if (buffer !== '') parts.push({ text: buffer })
+                return { parts }
+              }
+          - name: errorsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Core:String
+            code: |
+              /**
+               * The sentences of the Errors tab for a value of this theme: what
+               * `partsOf` refuses, a token the theme does not have, alpha on a
+               * token that is not a color or with a factor outside 0 to 1.
+               * Called by the validation of every element that carries a value.
+               */
+              export default function (value?: string): string[] {
+                const self: any = this
+                const read: any = self.partsOf(value === undefined ? '' : value)
+                if (read.error) return [read.error]
+                const workspace = self._workspace
+                const color = workspace && workspace._get('Theme:theme.ColorToken')
+                const tokens = new Map<string, any>()
+                for (const token of self.tokens ?? []) tokens.set(token.name, token)
+                const messages: string[] = []
+                for (const part of read.parts) {
+                  if (part.token === undefined) continue
+                  const token = tokens.get(part.token)
+                  if (!token) {
+                    messages.push(`La valeur cite le jeton « ${part.token} », que le thème n'a pas.`)
+                    continue
+                  }
+                  if (part.alpha === undefined) continue
+                  if (!color || !token.instanceOf._inherits(color)) {
+                    messages.push(`alpha vise le jeton « ${part.token} », qui n'est pas une couleur.`)
+                  }
+                  if (!(part.alpha >= 0 && part.alpha <= 1)) {
+                    messages.push(`Le facteur de alpha doit être entre 0 et 1 : ${part.alpha}.`)
+                  }
+                }
+                return messages
+              }
+        validations:
+          - name: themeName
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                if (/^[a-z0-9-]+$/.test(theme.name ?? '')) return []
+                return [
+                  {
+                    element: theme,
+                    message: 'Le nom du thème ne prend que des minuscules, des chiffres et des tirets.',
+                    propertyName: 'name'
+                  }
+                ]
+              }
+          - name: oneDefault
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two themes marked « par défaut » in the package the mapping
+                // reads, next to the application (rule 15): reported on each.
+                if (!theme.default) return []
+                const workspace = theme._workspace
+                const kind = workspace && workspace._get('Theme:theme.Theme')
+                const composer = theme._getComposer && theme._getComposer()
+                if (!kind || !composer) return []
+                const marked = (composer.elements ?? []).filter(
+                  (element: any) => element.default === true && element.instanceOf && element.instanceOf._inherits(kind)
+                )
+                if (marked.length < 2) return []
+                const names = marked.map((element: any) => element.name)
+                const list = `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`
+                return [
+                  {
+                    element: theme,
+                    message: `Deux thèmes de cette application sont marqués « par défaut » : ${list}.`,
+                    propertyName: 'default'
+                  }
+                ]
+              }
+          - name: requiredParts
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // The diagram and the preview are written whole: a theme without
+                // one has none of its mandatory values (rule 8).
+                const errors: any[] = []
+                if (!theme.diagram) {
+                  errors.push({ element: theme, message: 'Le thème n\'a pas de diagramme : ses douze valeurs sont obligatoires.', propertyName: 'diagram' })
+                }
+                if (!theme.preview) {
+                  errors.push({ element: theme, message: 'Le thème n\'a pas d\'aperçu : ses cinq valeurs sont obligatoires.', propertyName: 'preview' })
+                }
+                return errors
+              }
+      - name: Text
+        instanceOf: Core:Class
+        icon: mui:Translate
+        extends:
+          - Core:Element
+        properties:
+          - name: fr
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: en
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+      - name: Token
+        instanceOf: Core:Class
+        abstract: true
+        icon: mui:Token
+        extends:
+          - Core:Element
+      - name: ColorToken
+        instanceOf: Core:Class
+        icon: mui:Circle
+        color: '#00897b'
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: colorForm
+            instanceOf: Core:Validation
+            execute: |
+              export default function (token: any) {
+                const value = String(token.value ?? '').trim()
+                const byte = '\\s*(\\d{1,3})\\s*'
+                const rgba = new RegExp(`^rgba\\(${byte},${byte},${byte},\\s*(\\d*\\.?\\d+)\\s*\\)$`).exec(value)
+                const readable =
+                  /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value) ||
+                  (!!rgba &&
+                    [rgba[1], rgba[2], rgba[3]].every((channel) => Number(channel) <= 255) &&
+                    Number(rgba[4]) <= 1)
+                if (readable) return []
+                return [
+                  {
+                    element: token,
+                    message: `La couleur « ${value} » n'est pas une couleur lisible : #rgb, #rrggbb, #rrggbbaa ou rgba(r, g, b, a).`,
+                    propertyName: 'value'
+                  }
+                ]
+              }
+      - name: NumberToken
+        instanceOf: Core:Class
+        icon: mui:Numbers
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Number
+      - name: FontToken
+        instanceOf: Core:Class
+        icon: mui:FontDownload
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: family
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: fallback
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.Fallback
+          - name: weights
+            instanceOf: Core:PrimitiveProperty
+            multiple: true
+            type: Core:Number
+      - name: Block
+        instanceOf: Core:Class
+        icon: mui:DataObject
+        extends:
+          - Core:Element
+        properties:
+          - name: key
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: entries
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+          - name: blocks
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Block
+            composite: true
+      - name: Entry
+        instanceOf: Core:Class
+        icon: mui:ShortText
+        extends:
+          - Core:Element
+        properties:
+          - name: key
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: entryValue
+            instanceOf: Core:Validation
+            execute: |
+              export default function (entry: any) {
+                let theme = entry._getComposer && entry._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                if (!theme) return []
+                return theme
+                  .errorsOf(entry.value)
+                  .map((message: string) => ({ element: entry, message, propertyName: 'value' }))
+              }
+      - name: Override
+        instanceOf: Core:Class
+        icon: mui:Widgets
+        extends:
+          - Core:Element
+        properties:
+          - name: slots
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Block
+            composite: true
+          - name: defaultProps
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+          - name: css
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+      - name: Editor
+        instanceOf: Core:Class
+        icon: mui:Code
+        extends:
+          - Core:Element
+        properties:
+          - name: base
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.EditorBase
+          - name: inherit
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Boolean
+          - name: rules
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.EditorRule
+            composite: true
+          - name: colors
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+      - name: EditorRule
+        instanceOf: Core:Class
+        icon: mui:FormatColorText
+        extends:
+          - Core:Element
+        properties:
+          - name: token
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: foreground
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: fontStyle
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.FontStyle
+        validations:
+          - name: ruleForeground
+            instanceOf: Core:Validation
+            execute: |
+              export default function (rule: any) {
+                let theme = rule._getComposer && rule._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                if (!theme) return []
+                return theme
+                  .errorsOf(rule.foreground)
+                  .map((message: string) => ({ element: rule, message, propertyName: 'foreground' }))
+              }
+      - name: DiagramPalette
+        instanceOf: Core:Class
+        icon: mui:AccountTree
+        extends:
+          - Core:Element
+        properties:
+          - name: canvasBg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: gridDot
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: defaultNodeColor
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: headerText
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: bodyText
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: bodyShade
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: borderShade
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeRelation
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeExtends
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeLabel
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: outlineBorder
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: outlineBg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: diagramValues
+            instanceOf: Core:Validation
+            execute: |
+              export default function (diagram: any) {
+                const keys = [
+                  'canvasBg',
+                  'gridDot',
+                  'defaultNodeColor',
+                  'headerText',
+                  'bodyText',
+                  'bodyShade',
+                  'borderShade',
+                  'edgeRelation',
+                  'edgeExtends',
+                  'edgeLabel',
+                  'outlineBorder',
+                  'outlineBg'
+                ]
+                let theme = diagram._getComposer && diagram._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                const errors: any[] = []
+                for (const key of keys) {
+                  const value = diagram[key]
+                  if (value === undefined || value === null || String(value).trim() === '') {
+                    errors.push({
+                      element: diagram,
+                      message: `La valeur « ${key} » du diagramme est obligatoire.`,
+                      propertyName: key
+                    })
+                  } else if (theme) {
+                    for (const message of theme.errorsOf(String(value))) {
+                      errors.push({ element: diagram, message, propertyName: key })
+                    }
+                  }
+                }
+                return errors
+              }
+      - name: Preview
+        instanceOf: Core:Class
+        icon: mui:Preview
+        extends:
+          - Core:Element
+        properties:
+          - name: bg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: surface
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: primary
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: accent
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: text
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: previewValues
+            instanceOf: Core:Validation
+            execute: |
+              export default function (preview: any) {
+                const keys = ['bg', 'surface', 'primary', 'accent', 'text']
+                let theme = preview._getComposer && preview._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                const errors: any[] = []
+                for (const key of keys) {
+                  const value = preview[key]
+                  if (value === undefined || value === null || String(value).trim() === '') {
+                    errors.push({
+                      element: preview,
+                      message: `La valeur « ${key} » de l'aperçu est obligatoire.`,
+                      propertyName: key
+                    })
+                  } else if (theme) {
+                    for (const message of theme.errorsOf(String(value))) {
+                      errors.push({ element: preview, message, propertyName: key })
+                    }
+                  }
+                }
+                return errors
+              }
+version: latest
