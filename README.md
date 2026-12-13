@@ -222,6 +222,20 @@ Un jeton renommé laisse en erreur chaque valeur qui citait l'ancien nom, jusqu'
 
 Une couleur de l'éditeur de code s'écrit en hexadécimal : un jeton cité dans une règle de coloration ou dans `{neon}30` doit être en `#rrggbb`, sans quoi l'éditeur refuse la couleur sans que l'onglet « Erreurs » le dise.
 
+### Le fichier écrit
+
+`PlatformToCode` écrit un fichier par thème rangé dans le paquet que son mapping lit, à côté de l'application : `src/client/themes/<nom>.ts`, au format des thèmes de la plateforme (`ThemeDefinition` de `@kogitec/core/client`). Le dossier `themes` ne paraît qu'avec au moins un thème : une application sans thème garde, à l'octet, le `main.tsx` et le `package.json` d'avant.
+
+- Chaque jeton devient une constante en tête du fichier (`neonLight` donne `const NEON_LIGHT = '#…'`), et chaque valeur qui cite un jeton cite sa constante : `` `1px solid ${DIVIDER}` ``, `alpha(NEON, 0.18)`. Changer un jeton change, au remappage suivant, chaque valeur qui en dérive.
+- Le thème MUI est écrit par `createTheme(…, frFR, coreFrFR)`, avec les textes français de MUI et des sélecteurs de date, comme les thèmes de la plateforme.
+- Une couleur de règle de coloration de l'éditeur s'écrit sans `#` (`NEON.slice(1)`).
+- Le logo est embarqué en ligne, en `data:image/svg+xml`, dans un `createElement('img', …)` : aucun fichier `.svg` n'est importé.
+- Une police servie par la plateforme (Rubik, Nunito, Space Grotesk, JetBrains Mono) n'ajoute rien. Une autre famille fait importer au fichier chacune de ses graisses depuis son paquet fontsource (`import '@fontsource/inter/600.css'`), et le `package.json` produit reçoit ce paquet à `^5.3.0`. L'application ne nomme jamais `fonts.googleapis.com`. Une famille que fontsource ne publie pas n'est pas signalée dans l'onglet « Erreurs » : `npm install` du projet produit échoue en la nommant.
+- Avec au moins un thème, le `package.json` produit demande aussi `@mui/material` et `@mui/x-date-pickers`, que le fichier importe.
+- Une valeur que l'onglet « Erreurs » refuse n'est pas écrite, et le journal du serveur le dit avec le chemin du thème.
+
+Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans changement n'écrit aucun commit.
+
 ## L'utiliser depuis un autre dépôt
 
 1. Déclarer la bibliothèque une seule fois, dans le `repository.yaml` à la racine du dépôt, à l'étiquette voulue :

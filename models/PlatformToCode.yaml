@@ -51,6 +51,11 @@ elements:
                *   modelled publication (`publicationsFileOf`, G5 and Q9 of PLAT-1046);
                * - `src/common/i18n.ts`: the translated texts of the model, in French
                *   and in English, under the namespace of the application;
+               * - `src/client/themes/<name>.ts`: one file per theme of the package, next
+               *   to the application (`themesOf`, `themeFileOf`, PLAT-1601), in the
+               *   format of the themes of the platform; with at least one theme,
+               *   `package.json` asks for `@mui/material`, `@mui/x-date-pickers` and the
+               *   fontsource package of each family the platform does not serve;
                * - `src/client/main.tsx`: the application and its modules — those the
                *   `Platform:Application` of the model names, its logo and its home route
                *   when it holds one (G5 of PLAT-1324);
@@ -90,6 +95,8 @@ elements:
                 const namespace = this.namespaceOf(model)
                 const entityNames = this.entitiesOf(model).map((entity: any) => this.pascalOf(entity.name))
                 const tables = tablesOf(this, model)
+                // The themes next to the application (PLAT-1601).
+                const { themes } = themesOf(model)
                 const compositions = compositionsOf(modules)
                 // A route name two modules share: its constants take their module's name.
                 const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
@@ -128,7 +135,7 @@ elements:
                 const tsFile = (name: string, ext: string, lines: string[]) =>
                   new TypeScriptFile({ name: this.fileNameOf(name, ext), text: this.textOf(lines) })
                 return [
-                  textFile('package', 'json', 'json', packageOf(name)),
+                  textFile('package', 'json', 'json', packageOf(name, themes.length ? themePackagesOf(themes) : undefined)),
                   textFile('tsconfig', 'json', 'json', TSCONFIG),
                   tsFile('vite__config', 'ts', VITE_CONFIG),
                   new HtmlFile({ name: this.fileNameOf('index', 'html'), text: this.textOf(indexOf(title)) }),
@@ -145,7 +152,10 @@ elements:
                         name: 'client',
                         entries: [
                           tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home)),
-                          ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines))
+                          ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
+                          ...(themes.length
+                            ? [new Folder({ name: 'themes', entries: themes.map((theme: any) => tsFile(theme.name, 'ts', themeFileOf(this, theme))) })]
+                            : [])
                         ]
                       }),
                       new Folder({
@@ -1021,6 +1031,293 @@ elements:
 
 
               /**
+               * The themes of the application (PLAT-1601): the `Theme:theme.Theme`
+               * elements of the package the mapping reads, next to the application, in
+               * its order, and the name of the one that opens by default — the only
+               * one, else the one marked `default`, else the first.
+               */
+              function themesOf(model: any): { themes: any[]; defaultName?:
+              string } {
+                const themeClass = e('Theme:theme.Theme')
+                const themes = asList(model.elements).filter((element: any) => element.instanceOf?._inherits?.(themeClass))
+                const marked = themes.find((theme: any) => theme.default === true)
+                return { themes, defaultName: (marked ?? themes[0])?.name }
+              }
+
+
+              /** The families `@kogitec/core` serves already: a theme imports
+              nothing for them. */
+
+              const PLATFORM_FONTS = ['Rubik', 'Nunito', 'Space Grotesk',
+              'JetBrains Mono']
+
+
+              /** The fontsource package of a font family: `Space Grotesk` gives
+              `@fontsource/space-grotesk`. */
+
+              function fontsourceOf(family: string): string {
+                return `@fontsource/${family.trim().toLowerCase().replace(/\s+/g, '-')}`
+              }
+
+
+              /** The font tokens of the themes whose family the platform does
+              not serve. */
+
+              function extraFontsOf(themes: any[]): any[] {
+                return themes.flatMap((theme: any) =>
+                  asList(theme.tokens).filter((token: any) => token.family && !PLATFORM_FONTS.includes(String(token.family).trim()))
+                )
+              }
+
+
+              /** The constant of a token at the head of the theme file:
+              `neonLight` gives `NEON_LIGHT`. */
+
+              function constantOf(pattern: any, name: string): string {
+                const constant = pattern.wordsOf(name).join('_').toUpperCase()
+                return /^[0-9]/.test(constant) ? `_${constant}` : constant
+              }
+
+
+              /** A text between backquotes, for a template literal or a free
+              CSS text. */
+
+              function backquoted(text: string): string {
+                return '`' + text.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${') + '`'
+              }
+
+
+              /** A key of an object literal: as is when it is an identifier,
+              else quoted. */
+
+              function keyLiteral(key: string): string {
+                return /^[A-Za-z_$][\w$]*$/.test(key) ? key : quoted(key)
+              }
+
+
+              /**
+               * The TypeScript expression of a value of the theme (rules 3, 4 and 9 of
+               * PLAT-1601): a number alone is a number, `true` and `false` booleans, a
+               * token alone its constant, `alpha` alone `alpha(NEON, 0.18)`, a text that
+               * cites tokens a template literal, any other text a string. `slice` writes
+               * a token without its `#`, for the coloring rules of the code editor.
+               * A value the theme refuses (`partsOf` gives an error) is undefined: the
+               * Errors tab names it already.
+               */
+              function valueOf(pattern: any, theme: any, value: any, slice =
+              false): string | undefined {
+                if (value === undefined || value === null) return undefined
+                const text = String(value)
+                const read: any = theme.partsOf(text)
+                if (read.error) {
+                  log.warning(`${theme._path()}: the value « ${text} » is refused (${read.error}), not written`)
+                  return undefined
+                }
+                const parts: any[] = read.parts
+                const tokenOf = (part: any) => {
+                  const constant = constantOf(pattern, part.token)
+                  if (part.alpha !== undefined) return `alpha(${constant}, ${part.alpha})`
+                  return slice ? `${constant}.slice(1)` : constant
+                }
+                const trimmed = text.trim()
+                if (parts.every((part) => part.token === undefined)) {
+                  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return String(Number(trimmed))
+                  if (trimmed === 'true' || trimmed === 'false') return trimmed
+                  return quoted(text)
+                }
+                if (parts.length === 1) return tokenOf(parts[0])
+                return parts
+                  .map((part) => (part.token === undefined ? backquoted(part.text).slice(1, -1) : '${' + tokenOf(part) + '}'))
+                  .reduce((all, piece) => all + piece, '`') + '`'
+              }
+
+
+              /** The lines of the members of an object literal,
+              comma-separated, at an indent. */
+
+              function membersOf(members: [string, string | string[]][], indent:
+              number): string[] {
+                const pad = ' '.repeat(indent)
+                return members.flatMap(([key, value], i) => {
+                  const comma = i < members.length - 1 ? ',' : ''
+                  if (typeof value === 'string') return [`${pad}${key}: ${value}${comma}`]
+                  if (!value.length) return [`${pad}${key}: {}${comma}`]
+                  return [`${pad}${key}: {`, ...value, `${pad}}${comma}`]
+                })
+              }
+
+
+              /** The members of an entry list: its key (else its name) and its
+              value. */
+
+              function entryMembersOf(pattern: any, theme: any, entries: any[],
+              slice = false): [string, string | string[]][] {
+                const members: [string, string | string[]][] = []
+                for (const entry of entries) {
+                  const value = valueOf(pattern, theme, entry.value, slice)
+                  if (value !== undefined) members.push([keyLiteral(entry.key || entry.name), value])
+                }
+                return members
+              }
+
+
+              /** The members of a block: its entries, then its blocks, each
+              under its key (else its name). */
+
+              function blockMembersOf(pattern: any, theme: any, block: any,
+              indent: number): [string, string | string[]][] {
+                return [
+                  ...entryMembersOf(pattern, theme, asList(block?.entries)),
+                  ...asList(block?.blocks).map((child: any): [string, string[]] => [
+                    keyLiteral(child.key || child.name),
+                    membersOf(blockMembersOf(pattern, theme, child, indent + 2), indent + 2)
+                  ])
+                ]
+              }
+
+
+              /** A translated text of the theme, `{ fr, en }`; a language left
+              empty takes the other one's. */
+
+              function i18nTextOf(text: any, fallback: string): string {
+                const fr = text?.fr || text?.en || fallback
+                const en = text?.en || text?.fr || fallback
+                return `{ fr: ${quoted(fr)}, en: ${quoted(en)} }`
+              }
+
+
+              /**
+               * The lines of `src/client/themes/<name>.ts` (PLAT-1601): the format of
+               * the themes of the platform (`ThemeDefinition` of `@kogitec/core`), the
+               * tokens as constants at the head of the file and every value that cites
+               * one written with its constant, so that changing a token changes, at the
+               * next generation, every value derived from it. The file follows the
+               * order of the model and nothing else.
+               */
+              function themeFileOf(pattern: any, theme: any): string[] {
+                const tokens = asList(theme.tokens)
+                const colorClass = e('Theme:theme.ColorToken')
+                const numberClass = e('Theme:theme.NumberToken')
+                const constants = tokens.map((token: any) => {
+                  const constant = constantOf(pattern, token.name)
+                  if (token.instanceOf?._inherits?.(numberClass)) return `const ${constant} = ${Number(token.value ?? 0)}`
+                  if (token.instanceOf?._inherits?.(colorClass)) return `const ${constant} = ${quoted(String(token.value ?? ''))}`
+                  return `const ${constant} = ${quoted(`"${String(token.family ?? '').trim()}", ${token.fallback ?? 'sans-serif'}`)}`
+                })
+                const fontImports = extraFontsOf([theme]).flatMap((token: any) => {
+                  const weights = asList(token.weights).map((weight: any) => Number(weight))
+                  const name = fontsourceOf(String(token.family))
+                  return weights.length ? weights.map((weight: number) => `import '${name}/${weight}.css'`) : [`import '${name}'`]
+                })
+                const mode = theme.mode === 'light' ? 'light' : 'dark'
+                const value = (raw: any, slice = false) => valueOf(pattern, theme, raw, slice)
+                // The five parts of the format.
+                const diagramKeys = ['canvasBg', 'gridDot', 'defaultNodeColor', 'headerText', 'bodyText', 'bodyShade', 'borderShade', 'edgeRelation', 'edgeExtends', 'edgeLabel', 'outlineBorder', 'outlineBg']
+                const diagram = membersOf(
+                  diagramKeys.map((key): [string, string] => [key, value(theme.diagram?.[key]) ?? "''"]),
+                  4
+                )
+                const preview = membersOf(
+                  [...['bg', 'surface', 'primary', 'accent', 'text'].map((key): [string, string] => [key, value(theme.preview?.[key]) ?? "''"]), ['mode', quoted(mode)]],
+                  4
+                )
+                const editor = theme.editor
+                const rules = asList(editor?.rules).map((rule: any) => {
+                  const members: [string, string][] = [['token', quoted(String(rule.token ?? ''))]]
+                  const foreground = value(rule.foreground, true)
+                  if (foreground !== undefined) members.push(['foreground', foreground])
+                  if (rule.fontStyle) members.push(['fontStyle', quoted(rule.fontStyle)])
+                  return `{ ${members.map(([key, text]) => `${key}: ${text}`).join(', ')} }`
+                })
+                const monaco = membersOf(
+                  [
+                    ['base', quoted(editor?.base ?? (mode === 'light' ? 'vs' : 'vs-dark'))],
+                    ['inherit', editor?.inherit === false ? 'false' : 'true'],
+                    ['rules', rules.length ? ['[', ...rules.map((rule: string, i: number) => `      ${rule}${i < rules.length - 1 ? ',' : ''}`), '    ]'].join('\n') : '[]'],
+                    ['colors', membersOf(entryMembersOf(pattern, theme, asList(editor?.colors)), 6)]
+                  ],
+                  4
+                )
+                const components = asList(theme.components).map((override: any): [string, string[]] => {
+                  const members: [string, string | string[]][] = []
+                  const props = entryMembersOf(pattern, theme, asList(override.defaultProps))
+                  if (props.length) members.push(['defaultProps', membersOf(props, 12)])
+                  const slots = asList(override.slots)
+                  if (override.css && slots.length) log.warning(`${override._path()}: a free CSS text and parts, the CSS text is written`)
+                  if (override.css) members.push(['styleOverrides', backquoted(String(override.css))])
+                  else if (slots.length) {
+                    members.push([
+                      'styleOverrides',
+                      membersOf(
+                        slots.map((slot: any): [string, string[]] => [keyLiteral(slot.key || slot.name), membersOf(blockMembersOf(pattern, theme, slot, 14), 14)]),
+                        12
+                      )
+                    ])
+                  }
+                  return [keyLiteral(override.name), membersOf(members, 10)]
+                })
+                const options: [string, string | string[]][] = [
+                  ['palette', membersOf([['mode', quoted(mode)], ...blockMembersOf(pattern, theme, theme.palette, 8)], 8)]
+                ]
+                for (const part of ['typography', 'shape', 'transitions']) {
+                  if (theme[part]) options.push([part, membersOf(blockMembersOf(pattern, theme, theme[part], 8), 8)])
+                }
+                const componentLines = membersOf(components, 8)
+                const optionLines = membersOf(options, 6)
+                const muiTheme = [
+                  '  muiTheme: createTheme(',
+                  '    {',
+                  ...optionLines.map((line, i) => (i === optionLines.length - 1 ? `${line},` : line)),
+                  componentLines.length ? '      components: {' : '      components: {} as Components',
+                  ...(componentLines.length ? [...componentLines, '      } as Components'] : []),
+                  '    },',
+                  '    frFR,',
+                  '    coreFrFR',
+                  '  )'
+                ]
+                const logo = theme.logo ? `createElement('img', { src: ${quoted(`data:image/svg+xml,${encodeURIComponent(String(theme.logo))}`)}, alt: '' })` : undefined
+                const body = [
+                  ...membersOf(
+                    [
+                      ['name', quoted(theme.name)],
+                      ['label', i18nTextOf(theme.label, theme.name)],
+                      ['description', i18nTextOf(theme.description, '')],
+                      ['preview', preview],
+                      ['diagram', diagram],
+                      ['monacoThemeName', quoted(theme.name)],
+                      ['monacoThemeConfig', monaco]
+                    ],
+                    2
+                  ).map((line, i, all) => (i === all.length - 1 ? `${line},` : line)),
+                  ...muiTheme.map((line, i, all) => (i === all.length - 1 && logo ? `${line},` : line)),
+                  ...(logo ? [`  logo: ${logo}`] : [])
+                ]
+                const code = body.join('\n')
+                const styles = ['createTheme', 'type Components']
+                if (/\balpha\(/.test(code)) styles.unshift('alpha')
+                return [
+                  `// The theme ${theme.name}, drawn in the model.`,
+                  '// Generated from the model: change the model, not this file.',
+                  // TypeScript refuses a side-effect import it has no declaration for:
+                  // the types of Vite declare the `.css` modules of fontsource.
+                  ...(fontImports.length ? ['/// <reference types="vite/client" />'] : []),
+                  ...fontImports,
+                  `import { ${styles.join(', ')} } from '@mui/material/styles'`,
+                  "import { frFR as coreFrFR } from '@mui/material/locale'",
+                  "import { frFR } from '@mui/x-date-pickers/locales'",
+                  "import type { ThemeDefinition } from '@kogitec/core/client'",
+                  ...(logo ? ["import { createElement } from 'react'"] : []),
+                  '',
+                  ...constants,
+                  ...(constants.length ? [''] : []),
+                  `export const ${pattern.camelOf(theme.name)}Theme: ThemeDefinition = {`,
+                  ...body,
+                  '}'
+                ]
+              }
+
+
+              /**
                * The lines of `src/client/main.tsx`: the application and its modules.
                * With an application in the model (G5 of PLAT-1324), its logo, its
                * modules in its order and its home route, imported from the file of its
@@ -1261,11 +1558,40 @@ elements:
 
 
               /**
+               * The packages a theme file imports (PLAT-1601): `@mui/material` and
+               * `@mui/x-date-pickers` at the ranges of `@kogitec/core`, and the
+               * fontsource package of each family the platform does not serve.
+               */
+              function themePackagesOf(themes: any[]): [string, string][] {
+                const fonts = extraFontsOf(themes).map((token: any) => fontsourceOf(String(token.family)))
+                return [
+                  ['@mui/material', '^7.3.9'],
+                  ['@mui/x-date-pickers', '^8.27.2'],
+                  ...fonts.filter((font: string, i: number) => fonts.indexOf(font) === i).map((font: string): [string, string] => [font, '^5.3.0'])
+                ]
+              }
+
+
+              /**
                * The lines of `package.json`: the scripts and the dependencies of the
                * minimal app of the platform, and `typecheck`. Each @kogitec/* package
-               * is a `^` range of the last published version.
+               * is a `^` range of the last published version. `extra` adds dependencies,
+               * every one in alphabetical order; without it the lines are those of an
+               * application without a theme, byte for byte.
                */
-              function packageOf(name: string): string[] {
+              function packageOf(name: string, extra?: [string, string][]):
+              string[] {
+                const base: [string, string][] = [
+                  ['@kogitec/core', '^2.0.0'],
+                  ['@kogitec/schema', '^1.8.0'],
+                  ['@kogitec/security', '^1.5.4'],
+                  ['@kogitec/socket', '^1.4.4'],
+                  ['@kogitec/workbench', '^0.1.6'],
+                  ['react', '^19.2.4'],
+                  ['react-dom', '^19.2.4'],
+                  ['tsx', '^4.22.4']
+                ]
+                const dependencies = extra ? [...base, ...extra].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : base
                 return [
                   '{',
                   `  "name": "${name}",`,
@@ -1279,14 +1605,7 @@ elements:
                   '    "typecheck": "tsc --noEmit"',
                   '  },',
                   '  "dependencies": {',
-                  '    "@kogitec/core": "^2.0.0",',
-                  '    "@kogitec/schema": "^1.8.0",',
-                  '    "@kogitec/security": "^1.5.4",',
-                  '    "@kogitec/socket": "^1.4.4",',
-                  '    "@kogitec/workbench": "^0.1.6",',
-                  '    "react": "^19.2.4",',
-                  '    "react-dom": "^19.2.4",',
-                  '    "tsx": "^4.22.4"',
+                  ...dependencies.map(([dependency, range], i) => `    "${dependency}": "${range}"${i < dependencies.length - 1 ? ',' : ''}`),
                   '  },',
                   '  "devDependencies": {',
                   '    "@types/node": "^25.5.2",',
@@ -2577,3 +2896,4 @@ depends:
   - Diagram
   - Uml
   - ApplicationToCode
+  - Theme
