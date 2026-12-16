@@ -232,6 +232,8 @@ Une couleur de l'éditeur de code s'écrit en hexadécimal : un jeton cité dans
 - Le logo est embarqué en ligne, en `data:image/svg+xml`, dans un `createElement('img', …)` : aucun fichier `.svg` n'est importé.
 - Une police servie par la plateforme (Rubik, Nunito, Space Grotesk, JetBrains Mono) n'ajoute rien. Une autre famille fait importer au fichier chacune de ses graisses depuis son paquet fontsource (`import '@fontsource/inter/600.css'`), et le `package.json` produit reçoit ce paquet à `^5.3.0`. L'application ne nomme jamais `fonts.googleapis.com`. Une famille que fontsource ne publie pas n'est pas signalée dans l'onglet « Erreurs » : `npm install` du projet produit échoue en la nommant.
 - Avec au moins un thème, le `package.json` produit demande aussi `@mui/material` et `@mui/x-date-pickers`, que le fichier importe.
+- Avec au moins un thème, `main.tsx` importe chaque thème depuis son fichier et le passe à `Application` par `themes={[…]}`, avec le nom du thème qui s'ouvre par défaut dans `defaultTheme` : le seul thème du paquet, sinon celui que sa case « par défaut » marque, sinon le premier dans l'ordre du paquet. Une personne qui a déjà choisi un thème garde le sien.
+- Ces deux props viennent avec `@kogitec/workbench` 0.1.7, qui demande `@kogitec/core` 3 : avec un thème, le `package.json` produit demande les cinq paquets `@kogitec` à `core ^3.0.0`, `schema ^1.9.0`, `security ^1.6.0`, `socket ^1.5.0` et `workbench ^0.1.7`. Sans thème, il garde les versions d'avant.
 - Une valeur que l'onglet « Erreurs » refuse n'est pas écrite, et le journal du serveur le dit avec le chemin du thème.
 
 Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans changement n'écrit aucun commit.

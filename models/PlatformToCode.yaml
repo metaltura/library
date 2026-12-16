@@ -95,8 +95,9 @@ elements:
                 const namespace = this.namespaceOf(model)
                 const entityNames = this.entitiesOf(model).map((entity: any) => this.pascalOf(entity.name))
                 const tables = tablesOf(this, model)
-                // The themes next to the application (PLAT-1601).
-                const { themes } = themesOf(model)
+                // The themes next to the application and the one that opens by default (PLAT-1601).
+                const { themes, defaultName } = themesOf(model)
+                const themeImports = themes.map((theme: any) => ({ constant: `${this.camelOf(theme.name)}Theme`, file: theme.name }))
                 const compositions = compositionsOf(modules)
                 // A route name two modules share: its constants take their module's name.
                 const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
@@ -151,7 +152,7 @@ elements:
                       new Folder({
                         name: 'client',
                         entries: [
-                          tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home)),
+                          tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home, themeImports, defaultName)),
                           ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
                           ...(themes.length
                             ? [new Folder({ name: 'themes', entries: themes.map((theme: any) => tsFile(theme.name, 'ts', themeFileOf(this, theme))) })]
@@ -1322,16 +1323,23 @@ elements:
                * With an application in the model (G5 of PLAT-1324), its logo, its
                * modules in its order and its home route, imported from the file of its
                * module; `title` is already its title. Without one, every module.
+               * With themes (PLAT-1601), each theme is imported from its file in
+               * `themes/` and passed to `Application` with the name of the one that
+               * opens by default (`themes` and `defaultTheme`, PLAT-1600); without
+               * one, the lines of before, byte for byte.
                */
               function clientMainOf(title: string, modules: string[], logo = '',
-              home?: { constant: string; file: string }): string[] {
+              home?: { constant: string; file: string }, themes: { constant:
+              string; file: string }[] = [], defaultTheme?: string): string[] {
                 const imports = modules.map((name) => (home && home.file === name ? `import { ${name}, ${home.constant} } from './${name}'` : `import { ${name} } from './${name}'`))
+                const themeImports = themes.map((theme) => `import { ${theme.constant} } from './themes/${theme.file}'`)
                 return [
                   "import { AuthGate } from '@kogitec/security/client'",
                   "import { Application, createI18n } from '@kogitec/workbench/client'",
                   "import { createRoot } from 'react-dom/client'",
                   "import { resources } from '../common/i18n'",
                   ...imports,
+                  ...themeImports,
                   '',
                   "// The platform's texts, then the application's own.",
                   'const i18n = createI18n(resources)',
@@ -1344,6 +1352,8 @@ elements:
                   '      i18n={i18n}',
                   `      modules={[${modules.join(', ')}]}`,
                   ...(home ? [`      home={${home.constant}}`] : []),
+                  ...(themes.length ? [`      themes={[${themes.map((theme) => theme.constant).join(', ')}]}`] : []),
+                  ...(themes.length && defaultTheme ? [`      defaultTheme=${quoted(defaultTheme)}`] : []),
                   '    />',
                   '  </AuthGate>',
                   ')'
@@ -1575,18 +1585,24 @@ elements:
               /**
                * The lines of `package.json`: the scripts and the dependencies of the
                * minimal app of the platform, and `typecheck`. Each @kogitec/* package
-               * is a `^` range of the last published version. `extra` adds dependencies,
+               * is a `^` range of a published version. `extra` adds dependencies,
                * every one in alphabetical order; without it the lines are those of an
                * application without a theme, byte for byte.
                */
               function packageOf(name: string, extra?: [string, string][]):
               string[] {
+                // `themes` and `defaultTheme` of `Application` come with workbench 0.1.7
+                // (PLAT-1600), which asks core 3, schema 1.9, security 1.6 and socket 1.5:
+                // an application with a theme asks for the five together (PLAT-1601).
+                const platform = extra
+                  ? ['^3.0.0', '^1.9.0', '^1.6.0', '^1.5.0', '^0.1.7']
+                  : ['^2.0.0', '^1.8.0', '^1.5.4', '^1.4.4', '^0.1.6']
                 const base: [string, string][] = [
-                  ['@kogitec/core', '^2.0.0'],
-                  ['@kogitec/schema', '^1.8.0'],
-                  ['@kogitec/security', '^1.5.4'],
-                  ['@kogitec/socket', '^1.4.4'],
-                  ['@kogitec/workbench', '^0.1.6'],
+                  ['@kogitec/core', platform[0]],
+                  ['@kogitec/schema', platform[1]],
+                  ['@kogitec/security', platform[2]],
+                  ['@kogitec/socket', platform[3]],
+                  ['@kogitec/workbench', platform[4]],
                   ['react', '^19.2.4'],
                   ['react-dom', '^19.2.4'],
                   ['tsx', '^4.22.4']
