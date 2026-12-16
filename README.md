@@ -228,7 +228,7 @@ Une couleur de l'éditeur de code s'écrit en hexadécimal : un jeton cité dans
 
 - Chaque jeton devient une constante en tête du fichier (`neonLight` donne `const NEON_LIGHT = '#…'`), et chaque valeur qui cite un jeton cite sa constante : `` `1px solid ${DIVIDER}` ``, `alpha(NEON, 0.18)`. Changer un jeton change, au remappage suivant, chaque valeur qui en dérive.
 - Le thème MUI est écrit par `createTheme(…, frFR, coreFrFR)`, avec les textes français de MUI et des sélecteurs de date, comme les thèmes de la plateforme.
-- Une couleur de règle de coloration de l'éditeur s'écrit sans `#` (`NEON.slice(1)`).
+- Une couleur de règle de coloration de l'éditeur s'écrit sans `#` (`NEON.slice(1)`). Elle reste un texte même quand elle n'a que des chiffres : `808080` s'écrit `'808080'`, et non le nombre.
 - Le logo est embarqué en ligne, en `data:image/svg+xml`, dans un `createElement('img', …)` : aucun fichier `.svg` n'est importé.
 - Une police servie par la plateforme (Rubik, Nunito, Space Grotesk, JetBrains Mono) n'ajoute rien. Une autre famille fait importer au fichier chacune de ses graisses depuis son paquet fontsource (`import '@fontsource/inter/600.css'`), et le `package.json` produit reçoit ce paquet à `^5.3.0`. L'application ne nomme jamais `fonts.googleapis.com`. Une famille que fontsource ne publie pas n'est pas signalée dans l'onglet « Erreurs » : `npm install` du projet produit échoue en la nommant.
 - Avec au moins un thème, le `package.json` produit demande aussi `@mui/material` et `@mui/x-date-pickers`, que le fichier importe.

@@ -1101,7 +1101,8 @@ elements:
                * PLAT-1601): a number alone is a number, `true` and `false` booleans, a
                * token alone its constant, `alpha` alone `alpha(NEON, 0.18)`, a text that
                * cites tokens a template literal, any other text a string. `slice` writes
-               * a token without its `#`, for the coloring rules of the code editor.
+               * a token without its `#`, for the coloring rules of the code editor: such a
+               * value is a colour, always a string, even when it is only digits (`808080`).
                * A value the theme refuses (`partsOf` gives an error) is undefined: the
                * Errors tab names it already.
                */
@@ -1122,8 +1123,8 @@ elements:
                 }
                 const trimmed = text.trim()
                 if (parts.every((part) => part.token === undefined)) {
-                  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return String(Number(trimmed))
-                  if (trimmed === 'true' || trimmed === 'false') return trimmed
+                  if (!slice && /^-?\d+(\.\d+)?$/.test(trimmed)) return String(Number(trimmed))
+                  if (!slice && (trimmed === 'true' || trimmed === 'false')) return trimmed
                   return quoted(text)
                 }
                 if (parts.length === 1) return tokenOf(parts[0])
