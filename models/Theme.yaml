@@ -215,22 +215,148 @@ elements:
             code: |
               /**
                * The constant of a token at the head of the theme file (PLAT-1601): the
-               * words of its name in upper case, joined by `_`, and `_` ahead when it
-               * starts with a digit. `neonLight`, `neon-light`, `neon_light` and
-               * `NeonLight` all give `NEON_LIGHT`. The words are cut as `wordsOf` of
-               * ApplicationToCode cuts them. The mapper writes this constant, and the
+               * words of its name (`wordsOf`) in upper case, joined by `_`, and `_` ahead
+               * when it starts with a digit. `neonLight`, `neon-light`, `neon_light` and
+               * `NeonLight` all give `NEON_LIGHT`. The mapper writes this constant, and the
                * validation `tokenConstants` refuses two tokens that give the same one.
                */
               export default function (name: string): string {
-                const words = String(name ?? '')
+                const self: any = this
+                const constant = self.wordsOf(name).join('_').toUpperCase()
+                return /^[0-9]/.test(constant) ? `_${constant}` : constant
+              }
+          - name: wordsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Core:String
+            code: |
+              /**
+               * The words of a name, as `wordsOf` of ApplicationToCode cuts them (PLAT-1601):
+               * split on anything that is not a letter or a digit and on each change of
+               * case, accents removed, in lower case. `neonLight`, `neon-light` and
+               * `neon_light` all give `neon`, `light`. `constantOf` and `exportName` read
+               * them, as the mapper read `wordsOf`.
+               */
+              export default function (name: string): string[] {
+                return String(name ?? '')
                   .normalize('NFD')
                   .replace(/[\u0300-\u036f]/g, '')
                   .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
                   .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
                   .split(/[^A-Za-z0-9]+/)
                   .filter((word: string) => word.length > 0)
-                const constant = words.join('_').toUpperCase()
-                return /^[0-9]/.test(constant) ? `_${constant}` : constant
+                  .map((word: string) => word.toLowerCase())
+              }
+          - name: exportName
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input: []
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The constant the theme file exports and `main.tsx` imports (PLAT-1601):
+               * the camelCase form of the theme's name, as `camelOf` of ApplicationToCode
+               * gives it, followed by `Theme`. `match2ride-backoffice` gives
+               * `match2rideBackofficeTheme`; `sombre2` and `sombre-2` both give
+               * `sombre2Theme`, which the validation `themeConstants` refuses.
+               */
+              export default function (): string {
+                const self: any = this
+                const pascal = self
+                  .wordsOf(self.name ?? '')
+                  .map((word: string) => word.charAt(0).toUpperCase() + word.slice(1))
+                  .join('')
+                const safe = /^[0-9]/.test(pascal) ? `_${pascal}` : pascal
+                return `${safe.charAt(0).toLowerCase()}${safe.slice(1)}Theme`
+              }
+          - name: kindOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: false
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * What a value of the theme gives in the file, read as the mapper writes it
+               * (rules 3, 4 and 9 of PLAT-1601): `number` for a number alone or a number
+               * token alone, `boolean` for `true` or `false`, `color` for a color token
+               * alone or `alpha(…)` alone, `font` for a font token alone, and `text` for
+               * any other text, a string or a template literal. A value `partsOf` refuses
+               * or that cites a token the theme does not have is `text`: `errorsOf` names
+               * it already. The validations that want a number or a colour and the mapper
+               * read this one function.
+               */
+              export default function (value?: string): string {
+                const self: any = this
+                const text = value === undefined || value === null ? '' : String(value)
+                const read: any = self.partsOf(text)
+                if (read.error) return 'text'
+                const parts: any[] = read.parts
+                const trimmed = text.trim()
+                if (parts.every((part: any) => part.token === undefined)) {
+                  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return 'number'
+                  if (trimmed === 'true' || trimmed === 'false') return 'boolean'
+                  return 'text'
+                }
+                if (parts.length !== 1) return 'text'
+                if (parts[0].alpha !== undefined) return 'color'
+                const workspace = self._workspace
+                const token = (self.tokens ?? []).find((each: any) => each.name === parts[0].token)
+                if (!token || !workspace) return 'text'
+                const is = (path: string): boolean => token.instanceOf._inherits(workspace._get(path))
+                if (is('Theme:theme.NumberToken')) return 'number'
+                if (is('Theme:theme.ColorToken')) return 'color'
+                if (is('Theme:theme.FontToken')) return 'font'
+                return 'text'
+              }
+          - name: isRuleColor
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: false
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether a value is a colour the code editor reads in a coloring rule
+               * (PLAT-1601): a color token alone, written without its `#`
+               * (`NEON.slice(1)`), or hexadecimal digits without `#` (`808080`). A `#`
+               * typed in the text, `alpha(…)`, a number token or a font is not.
+               */
+              export default function (value?: string): boolean {
+                const self: any = this
+                const text = value === undefined || value === null ? '' : String(value).trim()
+                if (/^([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) return true
+                const read: any = self.partsOf(text)
+                if (read.error || read.parts.length !== 1 || read.parts[0].alpha !== undefined) return false
+                return self.kindOf(text) === 'color'
               }
         validations:
           - name: themeName
@@ -309,6 +435,31 @@ elements:
                   })
                 }
                 return errors
+              }
+          - name: themeConstants
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two themes of the package next to the application whose names give one
+                // constant (`exportName`): `main.tsx` would import it twice.
+                const workspace = theme._workspace
+                const kind = workspace && workspace._get('Theme:theme.Theme')
+                const composer = theme._getComposer && theme._getComposer()
+                if (!kind || !composer) return []
+                const constant: string = theme.exportName()
+                const same = (composer.elements ?? []).filter(
+                  (element: any) => element.instanceOf && element.instanceOf._inherits(kind) && element.exportName() === constant
+                )
+                if (same.length < 2) return []
+                const cited = same.map((element: any) => `« ${element.name} »`)
+                const list = `${cited.slice(0, -1).join(', ')} et ${cited[cited.length - 1]}`
+                return [
+                  {
+                    element: theme,
+                    message: `Les thèmes ${list} donnent la même constante ${constant} dans l'application.`,
+                    propertyName: 'name'
+                  }
+                ]
               }
       - name: Text
         instanceOf: Core:Class
@@ -426,9 +577,25 @@ elements:
                   theme = theme._getComposer && theme._getComposer()
                 }
                 if (!theme) return []
-                return theme
-                  .errorsOf(entry.value)
-                  .map((message: string) => ({ element: entry, message, propertyName: 'value' }))
+                const messages: string[] = theme.errorsOf(entry.value)
+                if (messages.length) {
+                  return messages.map((message: string) => ({ element: entry, message, propertyName: 'value' }))
+                }
+                // A colour of the code editor is a text in the format (`colors` of
+                // `monacoThemeConfig`): no number, boolean or font (`kindOf`).
+                const workspace = entry._workspace
+                const editor = workspace && workspace._get('Theme:theme.Editor')
+                const composer = entry._getComposer && entry._getComposer()
+                if (!editor || !composer || !composer.instanceOf || !composer.instanceOf._inherits(editor)) return []
+                const kind: string = theme.kindOf(entry.value)
+                if (kind === 'color' || kind === 'text') return []
+                return [
+                  {
+                    element: entry,
+                    message: `La couleur « ${entry.key || entry.name} » de l'éditeur doit être une couleur : #27ffba, un jeton couleur ou alpha(…).`,
+                    propertyName: 'value'
+                  }
+                ]
               }
       - name: Override
         instanceOf: Core:Class
@@ -496,9 +663,21 @@ elements:
                   theme = theme._getComposer && theme._getComposer()
                 }
                 if (!theme) return []
-                return theme
-                  .errorsOf(rule.foreground)
-                  .map((message: string) => ({ element: rule, message, propertyName: 'foreground' }))
+                const messages: string[] = theme.errorsOf(rule.foreground)
+                if (messages.length) {
+                  return messages.map((message: string) => ({ element: rule, message, propertyName: 'foreground' }))
+                }
+                // The editor reads a rule's colour as hexadecimal digits without `#`
+                // (`isRuleColor`): a color token alone, or the digits themselves.
+                if (rule.foreground === undefined || rule.foreground === null || String(rule.foreground).trim() === '') return []
+                if (theme.isRuleColor(rule.foreground)) return []
+                return [
+                  {
+                    element: rule,
+                    message: `La couleur « ${rule.foreground} » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple.`,
+                    propertyName: 'foreground'
+                  }
+                ]
               }
       - name: DiagramPalette
         instanceOf: Core:Class
@@ -565,18 +744,9 @@ elements:
                 while (theme && typeof theme.errorsOf !== 'function') {
                   theme = theme._getComposer && theme._getComposer()
                 }
-                // bodyShade and borderShade are numbers in the format
-                // (`DiagramPalette` of core): a number, or a number token alone.
+                // bodyShade and borderShade are numbers in the format (`DiagramPalette`
+                // of core), the other values colours.
                 const shades = ['bodyShade', 'borderShade']
-                const workspace = diagram._workspace
-                const numberClass = workspace && workspace._get('Theme:theme.NumberToken')
-                const isNumber = (text: string): boolean => {
-                  if (/^-?\d+(\.\d+)?$/.test(text.trim())) return true
-                  const parts: any[] = theme.partsOf(text).parts ?? []
-                  if (parts.length !== 1 || parts[0].alpha !== undefined) return false
-                  const token = (theme.tokens ?? []).find((each: any) => each.name === parts[0].token)
-                  return !!token && !!numberClass && token.instanceOf._inherits(numberClass)
-                }
                 const errors: any[] = []
                 for (const key of keys) {
                   const value = diagram[key]
@@ -591,10 +761,22 @@ elements:
                     for (const message of messages) {
                       errors.push({ element: diagram, message, propertyName: key })
                     }
-                    if (!messages.length && shades.includes(key) && !isNumber(String(value))) {
+                    if (messages.length) continue
+                    // What `kindOf` says the value gives in the file: the format of the
+                    // platform wants bodyShade and borderShade as numbers, the others as colours.
+                    const kind: string = theme.kindOf(String(value))
+                    if (shades.includes(key)) {
+                      if (kind !== 'number') {
+                        errors.push({
+                          element: diagram,
+                          message: `La valeur « ${key} » du diagramme doit être un nombre ou un jeton nombre.`,
+                          propertyName: key
+                        })
+                      }
+                    } else if (kind !== 'color' && kind !== 'text') {
                       errors.push({
                         element: diagram,
-                        message: `La valeur « ${key} » du diagramme doit être un nombre ou un jeton nombre.`,
+                        message: `La valeur « ${key} » du diagramme doit être une couleur : #27ffba, un jeton couleur ou alpha(…).`,
                         propertyName: key
                       })
                     }
@@ -628,7 +810,13 @@ elements:
             instanceOf: Core:Validation
             execute: |
               export default function (preview: any) {
-                const keys = ['bg', 'surface', 'primary', 'accent', 'text']
+                const keys = [
+                  'bg',
+                  'surface',
+                  'primary',
+                  'accent',
+                  'text'
+                ]
                 let theme = preview._getComposer && preview._getComposer()
                 while (theme && typeof theme.errorsOf !== 'function') {
                   theme = theme._getComposer && theme._getComposer()
@@ -643,8 +831,20 @@ elements:
                       propertyName: key
                     })
                   } else if (theme) {
-                    for (const message of theme.errorsOf(String(value))) {
+                    const messages: string[] = theme.errorsOf(String(value))
+                    for (const message of messages) {
                       errors.push({ element: preview, message, propertyName: key })
+                    }
+                    if (messages.length) continue
+                    // What `kindOf` says the value gives in the file: the format of the
+                    // platform wants every value as a colour.
+                    const kind: string = theme.kindOf(String(value))
+                    if (kind !== 'color' && kind !== 'text') {
+                      errors.push({
+                        element: preview,
+                        message: `La valeur « ${key} » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…).`,
+                        propertyName: key
+                      })
                     }
                   }
                 }

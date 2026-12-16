@@ -97,7 +97,7 @@ elements:
                 const tables = tablesOf(this, model)
                 // The themes next to the application and the one that opens by default (PLAT-1601).
                 const { themes, defaultName } = themesOf(model)
-                const themeImports = themes.map((theme: any) => ({ constant: `${this.camelOf(theme.name)}Theme`, file: theme.name }))
+                const themeImports = themes.map((theme: any) => ({ constant: theme.exportName(), file: theme.name }))
                 const compositions = compositionsOf(modules)
                 // A route name two modules share: its constants take their module's name.
                 const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
@@ -1209,21 +1209,28 @@ elements:
                 const value = (raw: any, slice = false) => valueOf(pattern, theme, raw, slice)
                 // The five parts of the format.
                 const diagramKeys = ['canvasBg', 'gridDot', 'defaultNodeColor', 'headerText', 'bodyText', 'bodyShade', 'borderShade', 'edgeRelation', 'edgeExtends', 'edgeLabel', 'outlineBorder', 'outlineBg']
-                // bodyShade and borderShade are numbers in the format: a value
-                // missing or refused is written 0, the others ''.
+                // What the validations refuse is not written (`kindOf` of `Theme`):
+                // bodyShade and borderShade are numbers, written 0 when they are not
+                // one; a colour that would be a number, a boolean or a font is ''.
                 const diagramShades = ['bodyShade', 'borderShade']
+                const colorOf = (raw: any): string | undefined => (['color', 'text'].includes(theme.kindOf(raw)) ? value(raw) : undefined)
                 const diagram = membersOf(
-                  diagramKeys.map((key): [string, string] => [key, value(theme.diagram?.[key]) ?? (diagramShades.includes(key) ? '0' : "''")]),
+                  diagramKeys.map((key): [string, string] => [
+                    key,
+                    diagramShades.includes(key)
+                      ? (theme.kindOf(theme.diagram?.[key]) === 'number' ? value(theme.diagram?.[key]) : undefined) ?? '0'
+                      : colorOf(theme.diagram?.[key]) ?? "''"
+                  ]),
                   4
                 )
                 const preview = membersOf(
-                  [...['bg', 'surface', 'primary', 'accent', 'text'].map((key): [string, string] => [key, value(theme.preview?.[key]) ?? "''"]), ['mode', quoted(mode)]],
+                  [...['bg', 'surface', 'primary', 'accent', 'text'].map((key): [string, string] => [key, colorOf(theme.preview?.[key]) ?? "''"]), ['mode', quoted(mode)]],
                   4
                 )
                 const editor = theme.editor
                 const rules = asList(editor?.rules).map((rule: any) => {
                   const members: [string, string][] = [['token', quoted(String(rule.token ?? ''))]]
-                  const foreground = value(rule.foreground, true)
+                  const foreground = theme.isRuleColor(rule.foreground) ? value(rule.foreground, true) : undefined
                   if (foreground !== undefined) members.push(['foreground', foreground])
                   if (rule.fontStyle) members.push(['fontStyle', quoted(rule.fontStyle)])
                   return `{ ${members.map(([key, text]) => `${key}: ${text}`).join(', ')} }`
@@ -1233,7 +1240,7 @@ elements:
                     ['base', quoted(editor?.base ?? (mode === 'light' ? 'vs' : 'vs-dark'))],
                     ['inherit', editor?.inherit === false ? 'false' : 'true'],
                     ['rules', rules.length ? ['[', ...rules.map((rule: string, i: number) => `      ${rule}${i < rules.length - 1 ? ',' : ''}`), '    ]'].join('\n') : '[]'],
-                    ['colors', membersOf(entryMembersOf(pattern, theme, asList(editor?.colors)), 6)]
+                    ['colors', membersOf(entryMembersOf(pattern, theme, asList(editor?.colors).filter((entry: any) => colorOf(entry.value) !== undefined)), 6)]
                   ],
                   4
                 )
@@ -1309,7 +1316,7 @@ elements:
                   '',
                   ...constants,
                   ...(constants.length ? [''] : []),
-                  `export const ${pattern.camelOf(theme.name)}Theme: ThemeDefinition = {`,
+                  `export const ${theme.exportName()}: ThemeDefinition = {`,
                   ...body,
                   '}'
                 ]
