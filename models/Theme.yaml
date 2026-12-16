@@ -199,6 +199,39 @@ elements:
                 }
                 return messages
               }
+          - name: constantOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The constant of a token at the head of the theme file (PLAT-1601): the
+               * words of its name in upper case, joined by `_`, and `_` ahead when it
+               * starts with a digit. `neonLight`, `neon-light`, `neon_light` and
+               * `NeonLight` all give `NEON_LIGHT`. The words are cut as `wordsOf` of
+               * ApplicationToCode cuts them. The mapper writes this constant, and the
+               * validation `tokenConstants` refuses two tokens that give the same one.
+               */
+              export default function (name: string): string {
+                const words = String(name ?? '')
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+                  .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+                  .split(/[^A-Za-z0-9]+/)
+                  .filter((word: string) => word.length > 0)
+                const constant = words.join('_').toUpperCase()
+                return /^[0-9]/.test(constant) ? `_${constant}` : constant
+              }
         validations:
           - name: themeName
             instanceOf: Core:Validation
@@ -250,6 +283,30 @@ elements:
                 }
                 if (!theme.preview) {
                   errors.push({ element: theme, message: 'Le thème n\'a pas d\'aperçu : ses cinq valeurs sont obligatoires.', propertyName: 'preview' })
+                }
+                return errors
+              }
+          - name: tokenConstants
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two tokens whose names differ but give one constant (`constantOf`):
+                // the file would declare it twice, which TypeScript refuses.
+                const byConstant = new Map<string, string[]>()
+                for (const token of theme.tokens ?? []) {
+                  const constant: string = theme.constantOf(token.name ?? '')
+                  byConstant.set(constant, [...(byConstant.get(constant) ?? []), token.name])
+                }
+                const errors: any[] = []
+                for (const [constant, names] of byConstant) {
+                  if (names.length < 2) continue
+                  const cited = names.map((name: string) => `« ${name} »`)
+                  const list = `${cited.slice(0, -1).join(', ')} et ${cited[cited.length - 1]}`
+                  errors.push({
+                    element: theme,
+                    message: `Les jetons ${list} donnent la même constante ${constant} dans le fichier.`,
+                    propertyName: 'tokens'
+                  })
                 }
                 return errors
               }
@@ -508,6 +565,18 @@ elements:
                 while (theme && typeof theme.errorsOf !== 'function') {
                   theme = theme._getComposer && theme._getComposer()
                 }
+                // bodyShade and borderShade are numbers in the format
+                // (`DiagramPalette` of core): a number, or a number token alone.
+                const shades = ['bodyShade', 'borderShade']
+                const workspace = diagram._workspace
+                const numberClass = workspace && workspace._get('Theme:theme.NumberToken')
+                const isNumber = (text: string): boolean => {
+                  if (/^-?\d+(\.\d+)?$/.test(text.trim())) return true
+                  const parts: any[] = theme.partsOf(text).parts ?? []
+                  if (parts.length !== 1 || parts[0].alpha !== undefined) return false
+                  const token = (theme.tokens ?? []).find((each: any) => each.name === parts[0].token)
+                  return !!token && !!numberClass && token.instanceOf._inherits(numberClass)
+                }
                 const errors: any[] = []
                 for (const key of keys) {
                   const value = diagram[key]
@@ -518,8 +587,16 @@ elements:
                       propertyName: key
                     })
                   } else if (theme) {
-                    for (const message of theme.errorsOf(String(value))) {
+                    const messages: string[] = theme.errorsOf(String(value))
+                    for (const message of messages) {
                       errors.push({ element: diagram, message, propertyName: key })
+                    }
+                    if (!messages.length && shades.includes(key) && !isNumber(String(value))) {
+                      errors.push({
+                        element: diagram,
+                        message: `La valeur « ${key} » du diagramme doit être un nombre ou un jeton nombre.`,
+                        propertyName: key
+                      })
                     }
                   }
                 }

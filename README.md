@@ -201,7 +201,7 @@ Une valeur est un texte qui cite des jetons par leur nom entre accolades :
 
 Une valeur qui n'est qu'un nombre est un nombre, `true` et `false` des booléens, et une valeur qui n'est qu'un jeton prend le jeton tel qu'il est. Le texte CSS libre d'une surcharge, le libellé, la description et le logo s'écrivent tels quels : les accolades d'un `@keyframes` n'y citent rien.
 
-La fonction `partsOf(value)` d'un thème découpe une valeur en morceaux (`{ text }`, `{ token }`, `{ token, alpha }`) ou rend l'erreur ; `errorsOf(value)` y ajoute les jetons absents et les `alpha` mal visés. Les validations et le mapper qui écrit le fichier du thème appellent la même fonction : ce que l'onglet « Erreurs » accepte est ce que le fichier sait écrire.
+La fonction `partsOf(value)` d'un thème découpe une valeur en morceaux (`{ text }`, `{ token }`, `{ token, alpha }`) ou rend l'erreur ; `errorsOf(value)` y ajoute les jetons absents et les `alpha` mal visés ; `constantOf(name)` donne la constante d'un jeton dans le fichier. Les validations et le mapper qui écrit le fichier du thème appellent les mêmes fonctions : ce que l'onglet « Erreurs » accepte est ce que le fichier sait écrire.
 
 ### Les erreurs
 
@@ -214,6 +214,8 @@ Chaque défaut laisse une ligne dans l'onglet « Erreurs », sur l'élément qui
 - « Entre accolades, « 1px » n'est ni un jeton ni alpha(<jeton couleur>, <facteur>). » ;
 - « La couleur « #27ffbx » n'est pas une couleur lisible : #rgb, #rrggbb, #rrggbbaa ou rgba(r, g, b, a). » ;
 - « La valeur « canvasBg » du diagramme est obligatoire. » (et « … de l'aperçu ») ;
+- « La valeur « bodyShade » du diagramme doit être un nombre ou un jeton nombre. » (et « borderShade ») : le format de la plateforme les veut en nombres, comme `-45` ou `{radius}` quand `radius` est un jeton nombre ;
+- « Les jetons « neon-light » et « neonLight » donnent la même constante NEON_LIGHT dans le fichier. » : le fichier la déclarerait deux fois ;
 - « Le thème n'a pas de diagramme : ses douze valeurs sont obligatoires. » (et « … d'aperçu : ses cinq valeurs … ») ;
 - « Le nom du thème ne prend que des minuscules, des chiffres et des tirets. » ;
 - « Deux thèmes de cette application sont marqués « par défaut » : match2ride-backoffice et essai. », sur chacun des thèmes cochés.
@@ -234,7 +236,7 @@ Une couleur de l'éditeur de code s'écrit en hexadécimal : un jeton cité dans
 - Avec au moins un thème, le `package.json` produit demande aussi `@mui/material` et `@mui/x-date-pickers`, que le fichier importe.
 - Avec au moins un thème, `main.tsx` importe chaque thème depuis son fichier et le passe à `Application` par `themes={[…]}`, avec le nom du thème qui s'ouvre par défaut dans `defaultTheme` : le seul thème du paquet, sinon celui que sa case « par défaut » marque, sinon le premier dans l'ordre du paquet. Une personne qui a déjà choisi un thème garde le sien.
 - Ces deux props viennent avec `@kogitec/workbench` 0.1.7, qui demande `@kogitec/core` 3 : avec un thème, le `package.json` produit demande les cinq paquets `@kogitec` à `core ^3.0.0`, `schema ^1.9.0`, `security ^1.6.0`, `socket ^1.5.0` et `workbench ^0.1.7`. Sans thème, il garde les versions d'avant.
-- Une valeur que l'onglet « Erreurs » refuse n'est pas écrite, et le journal du serveur le dit avec le chemin du thème.
+- Une valeur que l'onglet « Erreurs » refuse n'est pas écrite, et le journal du serveur le dit avec le chemin du thème : un jeton absent, renommé par exemple, ne laisse donc dans le fichier aucune constante qu'il ne déclare pas. Une valeur du diagramme refusée s'écrit `''`, sauf `bodyShade` et `borderShade` qui s'écrivent `0`.
 
 Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans changement n'écrit aucun commit.
 
