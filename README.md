@@ -201,7 +201,7 @@ Une valeur est un texte qui cite des jetons par leur nom entre accolades :
 
 Une valeur qui n'est qu'un nombre est un nombre, `true` et `false` des booléens, et une valeur qui n'est qu'un jeton prend le jeton tel qu'il est. Le texte CSS libre d'une surcharge, le libellé, la description et le logo s'écrivent tels quels : les accolades d'un `@keyframes` n'y citent rien.
 
-La fonction `partsOf(value)` d'un thème découpe une valeur en morceaux (`{ text }`, `{ token }`, `{ token, alpha }`) ou rend l'erreur ; `errorsOf(value)` y ajoute les jetons absents et les `alpha` mal visés ; `kindOf(value)` dit ce que la valeur donne dans le fichier (`number`, `boolean`, `color`, `font` ou `text`) ; `isRuleColor(value)` dit si une règle de coloration de l'éditeur sait la lire ; `constantOf(name)` donne la constante d'un jeton dans le fichier, et `exportName()` celle que le fichier du thème exporte (`match2rideBackofficeTheme`). Les validations et le mapper qui écrit le fichier du thème appellent les mêmes fonctions : ce que l'onglet « Erreurs » accepte est ce que le fichier sait écrire.
+La fonction `partsOf(value)` d'un thème découpe une valeur en morceaux (`{ text }`, `{ token }`, `{ token, alpha }`) ou rend l'erreur ; `errorsOf(value)` y ajoute les jetons absents et les `alpha` mal visés ; `kindOf(value)` dit ce que la valeur donne dans le fichier (`number`, `boolean`, `color`, `font` ou `text`) ; `isRuleColor(value)` dit si une règle de coloration de l'éditeur sait la lire, et `isEditorColor(value)` si une couleur de l'éditeur sait la lire ; `constantOf(name)` donne la constante d'un jeton dans le fichier, et `exportName()` celle que le fichier du thème exporte (`match2rideBackofficeTheme`). Les validations et le mapper qui écrit le fichier du thème appellent les mêmes fonctions : ce que l'onglet « Erreurs » accepte est ce que le fichier sait écrire.
 
 ### Les erreurs
 
@@ -215,8 +215,12 @@ Chaque défaut laisse une ligne dans l'onglet « Erreurs », sur l'élément qui
 - « La couleur « #27ffbx » n'est pas une couleur lisible : #rgb, #rrggbb, #rrggbbaa ou rgba(r, g, b, a). » ;
 - « La valeur « canvasBg » du diagramme est obligatoire. » (et « … de l'aperçu ») ;
 - « La valeur « bodyShade » du diagramme doit être un nombre ou un jeton nombre. » (et « borderShade ») : le format de la plateforme les veut en nombres, comme `-45` ou `{radius}` quand `radius` est un jeton nombre ;
-- « La valeur « bg » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…). » (et les dix couleurs du diagramme, et « La couleur « editor.background » de l'éditeur … ») : un nombre, `true`, `false`, un jeton nombre ou un jeton police n'y est pas une couleur ;
-- « La couleur « #808080 » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple. » : `alpha(…)` et un jeton nombre y sont refusés aussi ;
+- « La valeur « bg » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…). » (et les dix couleurs du diagramme) : un nombre, `true`, `false`, un jeton nombre ou un jeton police n'y est pas une couleur ;
+- « La couleur « editor.background » de l'éditeur doit être un hexadécimal comme #27ffba ou un jeton couleur. » : l'éditeur de code ne lit pas non plus `alpha(…)`, qui donne `rgba(…)` ;
+- « La couleur « #808080 » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple. » : six ou huit chiffres, sans espace autour ; `alpha(…)` et un jeton nombre y sont refusés aussi ;
+- « Deux valeurs de ce bloc ont la clé « main ». » (et « … de defaultProps », « Deux parties de cette surcharge … », « Deux couleurs de l'éditeur … ») : la clé écrite est la clé quand elle est remplie, sinon le nom ;
+- « Le nom du jeton « _ » doit avoir au moins une lettre ou un chiffre. » ;
+- « Le thème « create » donne la constante createTheme, que le fichier du thème importe déjà de MUI. » ;
 - « Les jetons « neon-light » et « neonLight » donnent la même constante NEON_LIGHT dans le fichier. » : le fichier la déclarerait deux fois ;
 - « Les thèmes « sombre2 » et « sombre-2 » donnent la même constante sombre2Theme dans l'application. », sur chacun : `main.tsx` l'importerait deux fois ;
 - « Le thème n'a pas de diagramme : ses douze valeurs sont obligatoires. » (et « … d'aperçu : ses cinq valeurs … ») ;

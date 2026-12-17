@@ -1240,7 +1240,7 @@ elements:
                     ['base', quoted(editor?.base ?? (mode === 'light' ? 'vs' : 'vs-dark'))],
                     ['inherit', editor?.inherit === false ? 'false' : 'true'],
                     ['rules', rules.length ? ['[', ...rules.map((rule: string, i: number) => `      ${rule}${i < rules.length - 1 ? ',' : ''}`), '    ]'].join('\n') : '[]'],
-                    ['colors', membersOf(entryMembersOf(pattern, theme, asList(editor?.colors).filter((entry: any) => colorOf(entry.value) !== undefined)), 6)]
+                    ['colors', membersOf(entryMembersOf(pattern, theme, asList(editor?.colors).filter((entry: any) => theme.isEditorColor(entry.value))), 6)]
                   ],
                   4
                 )
