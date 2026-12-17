@@ -376,18 +376,29 @@ elements:
             code: |
               /**
                * Whether a value is a colour of the code editor (`colors` of
-               * `monacoThemeConfig`, PLAT-1601): a text or a color token, as `kindOf` says,
-               * without `alpha(…)`, which gives `rgba(…)` that Monaco does not read
-               * (`Color.fromHex`). `#27ffba`, `{neon}` and `{bg}60` are; `12`, `true`,
-               * `{radius}`, `{rubik}` and `{alpha(neon, 0.18)}` are not.
+               * `monacoThemeConfig`, PLAT-1601), one that `Color.fromHex` of Monaco reads: a
+               * color token alone, `#` followed by 3, 4, 6 or 8 hexadecimal digits (the forms
+               * `Color.Format.CSS.parseHex` reads), or a color token followed by the two digits
+               * of its opacity. `#27ffba`, `{neon}` and `{bg}60` are; `12`, `true`, `{radius}`,
+               * `{rubik}`, `red`, `rgba(0, 0, 0, 0.4)` and `{alpha(neon, 0.18)}` are not, as
+               * `alpha(…)` gives `rgba(…)`.
                */
               export default function (value?: string): boolean {
                 const self: any = this
                 const text = value === undefined || value === null ? '' : String(value)
                 if (self.errorsOf(text).length) return false
-                const kind: string = self.kindOf(text)
-                if (kind !== 'color' && kind !== 'text') return false
-                return !self.partsOf(text).parts.some((part: any) => part.alpha !== undefined)
+                const parts: any[] = self.partsOf(text).parts
+                if (parts.some((part: any) => part.alpha !== undefined)) return false
+                if (parts.every((part: any) => part.token === undefined)) {
+                  return /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)
+                }
+                if (self.kindOf(text) === 'color') return true
+                return (
+                  parts.length === 2 &&
+                  parts[0].token !== undefined &&
+                  self.kindOf(`{${parts[0].token}}`) === 'color' &&
+                  /^[0-9a-fA-F]{2}$/.test(parts[1].text ?? '')
+                )
               }
         validations:
           - name: themeName
@@ -510,6 +521,23 @@ elements:
                     element: theme,
                     message: `Les thèmes ${list} donnent la même constante ${constant} dans l'application.`,
                     propertyName: 'name'
+                  }
+                ]
+              }
+          - name: paletteMode
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // The mode of the palette is the theme's (rule 6): the mapper writes it ahead
+                // of the palette, and a value or a block of key `mode` would write it twice,
+                // which TypeScript refuses.
+                const children = [...(theme.palette?.entries ?? []), ...(theme.palette?.blocks ?? [])]
+                if (!children.some((child: any) => String(child.key || child.name || '') === 'mode')) return []
+                return [
+                  {
+                    element: theme,
+                    message: 'Le mode de la palette est celui du thème : retirez la valeur « mode » de la palette.',
+                    propertyName: 'palette'
                   }
                 ]
               }

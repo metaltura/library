@@ -216,8 +216,9 @@ Chaque défaut laisse une ligne dans l'onglet « Erreurs », sur l'élément qui
 - « La valeur « canvasBg » du diagramme est obligatoire. » (et « … de l'aperçu ») ;
 - « La valeur « bodyShade » du diagramme doit être un nombre ou un jeton nombre. » (et « borderShade ») : le format de la plateforme les veut en nombres, comme `-45` ou `{radius}` quand `radius` est un jeton nombre ;
 - « La valeur « bg » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…). » (et les dix couleurs du diagramme) : un nombre, `true`, `false`, un jeton nombre ou un jeton police n'y est pas une couleur ;
-- « La couleur « editor.background » de l'éditeur doit être un hexadécimal comme #27ffba ou un jeton couleur. » : l'éditeur de code ne lit pas non plus `alpha(…)`, qui donne `rgba(…)` ;
+- « La couleur « editor.background » de l'éditeur doit être un hexadécimal comme #27ffba ou un jeton couleur. » : l'éditeur de code ne lit qu'un jeton couleur seul, `#` suivi de 3, 4, 6 ou 8 chiffres hexadécimaux, ou un jeton couleur suivi des deux chiffres de son opacité (`{bg}60`) ; `rgba(…)`, `red`, `transparent` et `alpha(…)`, qui donne `rgba(…)`, y sont refusés ;
 - « La couleur « #808080 » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple. » : six ou huit chiffres, sans espace autour ; `alpha(…)` et un jeton nombre y sont refusés aussi ;
+- « Le mode de la palette est celui du thème : retirez la valeur « mode » de la palette. » : le fichier écrit le mode du thème en tête de la palette, et une valeur ou un bloc de clé `mode` l'écrirait deux fois ; le mapper ne l'écrit pas ;
 - « Deux valeurs de ce bloc ont la clé « main ». » (et « … de defaultProps », « Deux parties de cette surcharge … », « Deux couleurs de l'éditeur … ») : la clé écrite est la clé quand elle est remplie, sinon le nom ;
 - « Le nom du jeton « _ » doit avoir au moins une lettre ou un chiffre. » ;
 - « Le thème « create » donne la constante createTheme, que le fichier du thème importe déjà de MUI. » ;

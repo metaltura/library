@@ -1262,8 +1262,9 @@ elements:
                   }
                   return [keyLiteral(override.name), membersOf(members, 10)]
                 })
+                // The mode of the palette is the theme's (rule 6): a palette value of key `mode`, which the validation `paletteMode` refuses, is not written a second time.
                 const options: [string, string | string[]][] = [
-                  ['palette', membersOf([['mode', quoted(mode)], ...blockMembersOf(pattern, theme, theme.palette, 8)], 8)]
+                  ['palette', membersOf([['mode', quoted(mode)], ...blockMembersOf(pattern, theme, theme.palette, 8).filter(([key]) => key !== keyLiteral('mode'))], 8)]
                 ]
                 for (const part of ['typography', 'shape', 'transitions']) {
                   if (theme[part]) options.push([part, membersOf(blockMembersOf(pattern, theme, theme[part], 8), 8)])
