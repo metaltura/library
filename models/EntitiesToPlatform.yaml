@@ -1123,6 +1123,87 @@ elements:
                 }
                 return kept
               }
+          - name: rootsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Platform:Entity
+            code: |
+              /**
+               * The roots of a set of entities (rule 15 of PLAT-2370): the entities marked
+               * `root`, or every document of the set (`isDocument`) when none is marked —
+               * a model without any root keeps one root per document (Q1).
+               *
+               * PLAT-919 writes a management screen for each of them only.
+               */
+              export default function (entities) {
+                const marked = entities.filter((entity: any) => !!entity.root)
+                if (marked.length > 0) return marked
+                return entities.filter((entity: any) => this.isDocument(entity))
+              }
+          - name: partsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * The tree of the parts of an entity (rule 15 of PLAT-2370): one node per
+               * relation that keeps its target under the entity — a `composite` relation,
+               * or one marked `owning` — declared on the entity or on an entity it extends,
+               * as `{ relation, entity, parts }`, `entity` being the target and `parts` its
+               * own tree. `partsOf(Commande)` gives `lignes` towards `LigneDeCommande`.
+               *
+               * - A part held by two entities (`Client.adresse`, `Fournisseur.adresse`)
+               *   appears in the tree of each.
+               * - A return on an entity already met on the way down ends the branch: the
+               *   node is kept, with no parts (`Noeud.enfants` towards `Noeud`).
+               * - A relation without a type is left out.
+               */
+              export default function (entity) {
+                const lineageOf = (start: any): any[] => {
+                  const lineage: any[] = []
+                  let next: any[] = [start]
+                  while (next.length > 0) {
+                    const after: any[] = []
+                    for (const current of next) {
+                      if (!current || lineage.includes(current)) continue
+                      lineage.push(current)
+                      after.push(...([] as any[]).concat(current.extends ?? []))
+                    }
+                    next = after
+                  }
+                  return lineage
+                }
+                const walk = (owner: any, path: any[]): any[] =>
+                  lineageOf(owner)
+                    .flatMap((ancestor: any) => ancestor.relations ?? [])
+                    .filter((relation: any) => (relation.composite || relation.owning) && !!relation.type)
+                    .map((relation: any) => {
+                      const target = relation.type
+                      const parts = path.includes(target) ? [] : walk(target, [...path, target])
+                      return { relation, entity: target, parts }
+                    })
+                return walk(entity, [entity])
+              }
       - name: EntitiesToPlatformStack
         instanceOf: Core:Class
         icon: mui:Apps
