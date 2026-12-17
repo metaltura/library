@@ -41,8 +41,8 @@ elements:
                * not produced: the domain already flags it as required.
                *
                * An entity that no composition of the domain targets is marked `root`
-               * (rule 17 of PLAT-2370): `Client`, `Produit` and `Commande` of the example
-               * Boutique, not `LigneDeCommande`, which `Commande.lignes` composes. The
+               * (rule 17 of PLAT-2370): `Document`, `Client` and `Commande` of the
+               * example Boutique, not `LigneDeCommande`, which `Commande.lignes` composes. The
                * relation produced from a composition is marked `owning` (`relationToRelation`):
                * the produced model says the same tree as its domain.
                */
