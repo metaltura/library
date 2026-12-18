@@ -39,6 +39,12 @@ elements:
                * of the fields and relations of its ancestors (Q3), so a child extends
                * `Platform:Doc` and not its parent. A field or a relation without a type is
                * not produced: the domain already flags it as required.
+               *
+               * An entity that no composition of the domain targets is marked `root`
+               * (rule 17 of PLAT-2370): `Document`, `Client` and `Commande` of the
+               * example Boutique, not `LigneDeCommande`, which `Commande.lignes` composes. The
+               * relation produced from a composition is marked `owning` (`relationToRelation`):
+               * the produced model says the same tree as its domain.
                */
               export default function (source) {
                 const fields = this.fieldsOf(source)
@@ -47,9 +53,13 @@ elements:
                 const relations = this.relationsOf(source)
                   .filter((relation: any) => !!relation.type)
                   .map((relation: any) => map(relation, relationToRelation))
+                const composed = this.entitiesOf((source as any)._getModel())
+                  .flatMap((entity: any) => entity.relations ?? [])
+                  .some((relation: any) => !!relation.composite && relation.type === source)
                 return new Entity({
                   name: source.name,
                   extends: e('Platform:Doc'),
+                  ...(composed ? {} : { root: true }),
                   fields,
                   relations
                 })
@@ -132,7 +142,9 @@ elements:
                *   `Client` names `client` of `Commande`, which the platform keeps as
                *   `clientId` (PLAT-718 E6, E7).
                * - Never composite, a composition included (Q4): every produced entity
-               *   is a document, and a composite relation to a document is refused.
+               *   is a document, and a composite relation to a document is refused. A
+               *   composition is marked `owning` instead (rule 17 of PLAT-2370): its
+               *   target lives under the entity, `Commande.lignes` of the example Boutique.
                *
                * The entity and the opposite are written as paths in the produced
                * model: two entities that point to each other as specs would overflow
@@ -146,6 +158,7 @@ elements:
                   type: at(target),
                   ...(source.mandatory ? { mandatory: true } : {}),
                   ...(source.multiple ? { multiple: true } : {}),
+                  ...(source.composite ? { owning: true } : {}),
                   ...(source.opposite
                     ? { opposite: at(`${target}.${source.opposite.name}`) }
                     : {})
