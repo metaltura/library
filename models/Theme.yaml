@@ -1,0 +1,1007 @@
+name: Theme
+instanceOf: Core:Model
+elements:
+  - name: theme
+    instanceOf: Core:Package
+    elements:
+      - name: Mode
+        instanceOf: Core:Enum
+        values:
+          - dark
+          - light
+      - name: Fallback
+        instanceOf: Core:Enum
+        values:
+          - sans-serif
+          - serif
+          - monospace
+      - name: EditorBase
+        instanceOf: Core:Enum
+        values:
+          - vs
+          - vs-dark
+          - hc-black
+          - hc-light
+      - name: FontStyle
+        instanceOf: Core:Enum
+        values:
+          - bold
+          - italic
+      - name: Theme
+        instanceOf: Core:Class
+        icon: mui:Palette
+        color: '#6a1b9a'
+        extends:
+          - Core:RootElement
+        properties:
+          - name: label
+            instanceOf: Core:Relation
+            to: Theme:theme.Text
+            composite: true
+          - name: description
+            instanceOf: Core:Relation
+            to: Theme:theme.Text
+            composite: true
+          - name: mode
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.Mode
+          - name: default
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Boolean
+          - name: tokens
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Token
+            composite: true
+          - name: palette
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: typography
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: shape
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: transitions
+            instanceOf: Core:Relation
+            to: Theme:theme.Block
+            composite: true
+          - name: components
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Override
+            composite: true
+          - name: editor
+            instanceOf: Core:Relation
+            to: Theme:theme.Editor
+            composite: true
+          - name: diagram
+            instanceOf: Core:Relation
+            to: Theme:theme.DiagramPalette
+            composite: true
+          - name: preview
+            instanceOf: Core:Relation
+            to: Theme:theme.Preview
+            composite: true
+          - name: logo
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+            format: svg
+          - name: partsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+            code: |
+              /**
+               * Splits a value of the theme into its parts, the one reading the
+               * validations and the mapper share (PLAT-1601): `{ parts }`, each
+               * part a `{ text }`, a `{ token }` (a token named between braces,
+               * `{divider}`) or a `{ token, alpha }` (`{alpha(neon, 0.18)}`) — or
+               * `{ error }`, the sentence of the Errors tab, when a brace is not
+               * closed or what it holds is neither a token nor alpha(…).
+               * Whether the token exists is checked by `errorsOf`.
+               */
+              export default function (value: string) {
+                const TOKEN = /^[A-Za-z_][A-Za-z0-9_-]*$/
+                const ALPHA = /^alpha\(\s*([A-Za-z_][A-Za-z0-9_-]*)\s*,\s*([^,()]*?)\s*\)$/
+                const text = value === undefined || value === null ? '' : String(value)
+                const parts: any[] = []
+                let buffer = ''
+                let at = 0
+                while (at < text.length) {
+                  const open = text.indexOf('{', at)
+                  if (open < 0) {
+                    buffer += text.slice(at)
+                    break
+                  }
+                  buffer += text.slice(at, open)
+                  const close = text.indexOf('}', open + 1)
+                  const inner = close < 0 ? '' : text.slice(open + 1, close)
+                  if (close < 0 || inner.includes('{')) {
+                    return { error: 'La valeur ouvre une accolade sans la fermer.' }
+                  }
+                  const cited = inner.trim()
+                  let part: any
+                  if (TOKEN.test(cited)) {
+                    part = { token: cited }
+                  } else {
+                    const alpha = ALPHA.exec(cited)
+                    const factor = alpha && alpha[2] !== '' ? Number(alpha[2]) : NaN
+                    if (!alpha || Number.isNaN(factor)) {
+                      return {
+                        error: `Entre accolades, « ${cited} » n'est ni un jeton ni alpha(<jeton couleur>, <facteur>).`
+                      }
+                    }
+                    part = { token: alpha[1], alpha: factor }
+                  }
+                  if (buffer !== '') parts.push({ text: buffer })
+                  buffer = ''
+                  parts.push(part)
+                  at = close + 1
+                }
+                if (buffer !== '') parts.push({ text: buffer })
+                return { parts }
+              }
+          - name: errorsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Core:String
+            code: |
+              /**
+               * The sentences of the Errors tab for a value of this theme: what
+               * `partsOf` refuses, a token the theme does not have, alpha on a
+               * token that is not a color or with a factor outside 0 to 1.
+               * Called by the validation of every element that carries a value.
+               */
+              export default function (value?: string): string[] {
+                const self: any = this
+                const read: any = self.partsOf(value === undefined ? '' : value)
+                if (read.error) return [read.error]
+                const workspace = self._workspace
+                const color = workspace && workspace._get('Theme:theme.ColorToken')
+                const tokens = new Map<string, any>()
+                for (const token of self.tokens ?? []) tokens.set(token.name, token)
+                const messages: string[] = []
+                for (const part of read.parts) {
+                  if (part.token === undefined) continue
+                  const token = tokens.get(part.token)
+                  if (!token) {
+                    messages.push(`La valeur cite le jeton « ${part.token} », que le thème n'a pas.`)
+                    continue
+                  }
+                  if (part.alpha === undefined) continue
+                  if (!color || !token.instanceOf._inherits(color)) {
+                    messages.push(`alpha vise le jeton « ${part.token} », qui n'est pas une couleur.`)
+                  }
+                  if (!(part.alpha >= 0 && part.alpha <= 1)) {
+                    messages.push(`Le facteur de alpha doit être entre 0 et 1 : ${part.alpha}.`)
+                  }
+                }
+                return messages
+              }
+          - name: constantOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The constant of a token at the head of the theme file (PLAT-1601): the
+               * words of its name (`wordsOf`) in upper case, joined by `_`, and `_` ahead
+               * when it starts with a digit. `neonLight`, `neon-light`, `neon_light` and
+               * `NeonLight` all give `NEON_LIGHT`. The mapper writes this constant, and the
+               * validation `tokenConstants` refuses two tokens that give the same one.
+               */
+              export default function (name: string): string {
+                const self: any = this
+                const constant = self.wordsOf(name).join('_').toUpperCase()
+                return /^[0-9]/.test(constant) ? `_${constant}` : constant
+              }
+          - name: wordsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Core:String
+            code: |
+              /**
+               * The words of a name, as `wordsOf` of ApplicationToCode cuts them (PLAT-1601):
+               * split on anything that is not a letter or a digit and on each change of
+               * case, accents removed, in lower case. `neonLight`, `neon-light` and
+               * `neon_light` all give `neon`, `light`. `constantOf` and `exportName` read
+               * them, as the mapper read `wordsOf`.
+               */
+              export default function (name: string): string[] {
+                return String(name ?? '')
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+                  .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+                  .split(/[^A-Za-z0-9]+/)
+                  .filter((word: string) => word.length > 0)
+                  .map((word: string) => word.toLowerCase())
+              }
+          - name: exportName
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input: []
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The constant the theme file exports and `main.tsx` imports (PLAT-1601):
+               * the camelCase form of the theme's name, as `camelOf` of ApplicationToCode
+               * gives it, followed by `Theme`. `match2ride-backoffice` gives
+               * `match2rideBackofficeTheme`; `sombre2` and `sombre-2` both give
+               * `sombre2Theme`, which the validation `themeConstants` refuses.
+               */
+              export default function (): string {
+                const self: any = this
+                const pascal = self
+                  .wordsOf(self.name ?? '')
+                  .map((word: string) => word.charAt(0).toUpperCase() + word.slice(1))
+                  .join('')
+                const safe = /^[0-9]/.test(pascal) ? `_${pascal}` : pascal
+                return `${safe.charAt(0).toLowerCase()}${safe.slice(1)}Theme`
+              }
+          - name: kindOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: false
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * What a value of the theme gives in the file, read as the mapper writes it
+               * (rules 3, 4 and 9 of PLAT-1601): `number` for a number alone or a number
+               * token alone, `boolean` for `true` or `false`, `color` for a color token
+               * alone or `alpha(…)` alone, `font` for a font token alone, and `text` for
+               * any other text, a string or a template literal. A value `partsOf` refuses
+               * or that cites a token the theme does not have is `text`: `errorsOf` names
+               * it already. The validations that want a number or a colour and the mapper
+               * read this one function.
+               */
+              export default function (value?: string): string {
+                const self: any = this
+                const text = value === undefined || value === null ? '' : String(value)
+                const read: any = self.partsOf(text)
+                if (read.error) return 'text'
+                const parts: any[] = read.parts
+                const trimmed = text.trim()
+                if (parts.every((part: any) => part.token === undefined)) {
+                  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return 'number'
+                  if (trimmed === 'true' || trimmed === 'false') return 'boolean'
+                  return 'text'
+                }
+                if (parts.length !== 1) return 'text'
+                if (parts[0].alpha !== undefined) return 'color'
+                const workspace = self._workspace
+                const token = (self.tokens ?? []).find((each: any) => each.name === parts[0].token)
+                if (!token || !workspace) return 'text'
+                const is = (path: string): boolean => token.instanceOf._inherits(workspace._get(path))
+                if (is('Theme:theme.NumberToken')) return 'number'
+                if (is('Theme:theme.ColorToken')) return 'color'
+                if (is('Theme:theme.FontToken')) return 'font'
+                return 'text'
+              }
+          - name: isRuleColor
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: false
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether a value is a colour the code editor reads in a coloring rule
+               * (PLAT-1601), judged on the text as the mapper writes it: a color token
+               * alone, written without its `#` (`NEON.slice(1)`), or six or eight
+               * hexadecimal digits without `#` (`808080`), as `ColorMap` of Monaco reads
+               * them. A `#` typed in the text, three digits, spaces around, `alpha(…)`, a
+               * number token or a font is not.
+               */
+              export default function (value?: string): boolean {
+                const self: any = this
+                const text = value === undefined || value === null ? '' : String(value)
+                if (/^([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) return true
+                const read: any = self.partsOf(text)
+                if (read.error || read.parts.length !== 1 || read.parts[0].alpha !== undefined) return false
+                return self.kindOf(text) === 'color'
+              }
+          - name: isEditorColor
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: value
+                instanceOf: Core:InputFeature
+                mandatory: false
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether a value is a colour of the code editor (`colors` of
+               * `monacoThemeConfig`, PLAT-1601), one that `Color.fromHex` of Monaco reads: a
+               * color token alone, `#` followed by 3, 4, 6 or 8 hexadecimal digits (the forms
+               * `Color.Format.CSS.parseHex` reads), or a color token followed by the two digits
+               * of its opacity. `#27ffba`, `{neon}` and `{bg}60` are; `12`, `true`, `{radius}`,
+               * `{rubik}`, `red`, `rgba(0, 0, 0, 0.4)` and `{alpha(neon, 0.18)}` are not, as
+               * `alpha(…)` gives `rgba(…)`.
+               */
+              export default function (value?: string): boolean {
+                const self: any = this
+                const text = value === undefined || value === null ? '' : String(value)
+                if (self.errorsOf(text).length) return false
+                const parts: any[] = self.partsOf(text).parts
+                if (parts.some((part: any) => part.alpha !== undefined)) return false
+                if (parts.every((part: any) => part.token === undefined)) {
+                  return /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)
+                }
+                if (self.kindOf(text) === 'color') return true
+                return (
+                  parts.length === 2 &&
+                  parts[0].token !== undefined &&
+                  self.kindOf(`{${parts[0].token}}`) === 'color' &&
+                  /^[0-9a-fA-F]{2}$/.test(parts[1].text ?? '')
+                )
+              }
+        validations:
+          - name: themeName
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                if (/^[a-z0-9-]+$/.test(theme.name ?? '')) return []
+                return [
+                  {
+                    element: theme,
+                    message: 'Le nom du thème ne prend que des minuscules, des chiffres et des tirets.',
+                    propertyName: 'name'
+                  }
+                ]
+              }
+          - name: oneDefault
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two themes marked « par défaut » in the package the mapping
+                // reads, next to the application (rule 15): reported on each.
+                if (!theme.default) return []
+                const workspace = theme._workspace
+                const kind = workspace && workspace._get('Theme:theme.Theme')
+                const composer = theme._getComposer && theme._getComposer()
+                if (!kind || !composer) return []
+                const marked = (composer.elements ?? []).filter(
+                  (element: any) => element.default === true && element.instanceOf && element.instanceOf._inherits(kind)
+                )
+                if (marked.length < 2) return []
+                const names = marked.map((element: any) => element.name)
+                const list = `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`
+                return [
+                  {
+                    element: theme,
+                    message: `Deux thèmes de cette application sont marqués « par défaut » : ${list}.`,
+                    propertyName: 'default'
+                  }
+                ]
+              }
+          - name: requiredParts
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // The diagram and the preview are written whole: a theme without
+                // one has none of its mandatory values (rule 8).
+                const errors: any[] = []
+                if (!theme.diagram) {
+                  errors.push({ element: theme, message: 'Le thème n\'a pas de diagramme : ses douze valeurs sont obligatoires.', propertyName: 'diagram' })
+                }
+                if (!theme.preview) {
+                  errors.push({ element: theme, message: 'Le thème n\'a pas d\'aperçu : ses cinq valeurs sont obligatoires.', propertyName: 'preview' })
+                }
+                return errors
+              }
+          - name: tokenConstants
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two tokens whose names differ but give one constant (`constantOf`):
+                // the file would declare it twice, which TypeScript refuses.
+                const byConstant = new Map<string, string[]>()
+                for (const token of theme.tokens ?? []) {
+                  const constant: string = theme.constantOf(token.name ?? '')
+                  byConstant.set(constant, [...(byConstant.get(constant) ?? []), token.name])
+                }
+                const errors: any[] = []
+                // A name without a letter or a digit (`_`) gives an empty constant.
+                for (const token of theme.tokens ?? []) {
+                  if (theme.constantOf(token.name ?? '') === '') {
+                    errors.push({
+                      element: theme,
+                      message: `Le nom du jeton « ${token.name} » doit avoir au moins une lettre ou un chiffre.`,
+                      propertyName: 'tokens'
+                    })
+                  }
+                }
+                for (const [constant, names] of byConstant) {
+                  if (constant === '') continue
+                  if (names.length < 2) continue
+                  const cited = names.map((name: string) => `« ${name} »`)
+                  const list = `${cited.slice(0, -1).join(', ')} et ${cited[cited.length - 1]}`
+                  errors.push({
+                    element: theme,
+                    message: `Les jetons ${list} donnent la même constante ${constant} dans le fichier.`,
+                    propertyName: 'tokens'
+                  })
+                }
+                return errors
+              }
+          - name: themeConstants
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // Two themes of the package next to the application whose names give one
+                // constant (`exportName`): `main.tsx` would import it twice.
+                const workspace = theme._workspace
+                const kind = workspace && workspace._get('Theme:theme.Theme')
+                const composer = theme._getComposer && theme._getComposer()
+                if (!kind || !composer) return []
+                const constant: string = theme.exportName()
+                // `createTheme` is the function the theme file imports from MUI.
+                if (constant === 'createTheme') {
+                  return [
+                    {
+                      element: theme,
+                      message: `Le thème « ${theme.name} » donne la constante ${constant}, que le fichier du thème importe déjà de MUI.`,
+                      propertyName: 'name'
+                    }
+                  ]
+                }
+                const same = (composer.elements ?? []).filter(
+                  (element: any) => element.instanceOf && element.instanceOf._inherits(kind) && element.exportName() === constant
+                )
+                if (same.length < 2) return []
+                const cited = same.map((element: any) => `« ${element.name} »`)
+                const list = `${cited.slice(0, -1).join(', ')} et ${cited[cited.length - 1]}`
+                return [
+                  {
+                    element: theme,
+                    message: `Les thèmes ${list} donnent la même constante ${constant} dans l'application.`,
+                    propertyName: 'name'
+                  }
+                ]
+              }
+          - name: paletteMode
+            instanceOf: Core:Validation
+            execute: |
+              export default function (theme: any) {
+                // The mode of the palette is the theme's (rule 6): the mapper writes it ahead
+                // of the palette, and a value or a block of key `mode` would write it twice,
+                // which TypeScript refuses.
+                const children = [...(theme.palette?.entries ?? []), ...(theme.palette?.blocks ?? [])]
+                if (!children.some((child: any) => String(child.key || child.name || '') === 'mode')) return []
+                return [
+                  {
+                    element: theme,
+                    message: 'Le mode de la palette est celui du thème : retirez la valeur « mode » de la palette.',
+                    propertyName: 'palette'
+                  }
+                ]
+              }
+      - name: Text
+        instanceOf: Core:Class
+        icon: mui:Translate
+        extends:
+          - Core:Element
+        properties:
+          - name: fr
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: en
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+      - name: Token
+        instanceOf: Core:Class
+        abstract: true
+        icon: mui:Token
+        extends:
+          - Core:Element
+      - name: ColorToken
+        instanceOf: Core:Class
+        icon: mui:Circle
+        color: '#00897b'
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: colorForm
+            instanceOf: Core:Validation
+            execute: |
+              export default function (token: any) {
+                const value = String(token.value ?? '').trim()
+                const byte = '\\s*(\\d{1,3})\\s*'
+                const rgba = new RegExp(`^rgba\\(${byte},${byte},${byte},\\s*(\\d*\\.?\\d+)\\s*\\)$`).exec(value)
+                const readable =
+                  /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value) ||
+                  (!!rgba &&
+                    [rgba[1], rgba[2], rgba[3]].every((channel) => Number(channel) <= 255) &&
+                    Number(rgba[4]) <= 1)
+                if (readable) return []
+                return [
+                  {
+                    element: token,
+                    message: `La couleur « ${value} » n'est pas une couleur lisible : #rgb, #rrggbb, #rrggbbaa ou rgba(r, g, b, a).`,
+                    propertyName: 'value'
+                  }
+                ]
+              }
+      - name: NumberToken
+        instanceOf: Core:Class
+        icon: mui:Numbers
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Number
+      - name: FontToken
+        instanceOf: Core:Class
+        icon: mui:FontDownload
+        extends:
+          - Theme:theme.Token
+        properties:
+          - name: family
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: fallback
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.Fallback
+          - name: weights
+            instanceOf: Core:PrimitiveProperty
+            multiple: true
+            type: Core:Number
+      - name: Block
+        instanceOf: Core:Class
+        icon: mui:DataObject
+        extends:
+          - Core:Element
+        properties:
+          - name: key
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: entries
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+          - name: blocks
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Block
+            composite: true
+        validations:
+          - name: uniqueKeys
+            instanceOf: Core:Validation
+            execute: |
+              export default function (block: any) {
+                // Two values under one key: the object literal of the file would have the
+                // same property twice, which TypeScript refuses. The key is the one the
+                // mapper writes, the key when it is filled, else the name.
+                const errors: any[] = []
+                {
+                  const seen = new Set<string>()
+                  const told = new Set<string>()
+                  for (const child of [...(block.entries ?? []), ...(block.blocks ?? [])]) {
+                    const key = String(child.key || child.name || '')
+                    if (seen.has(key) && !told.has(key)) {
+                      told.add(key)
+                      errors.push({ element: block, message: `Deux valeurs de ce bloc ont la clé « ${key} ».`, propertyName: 'entries' })
+                    }
+                    seen.add(key)
+                  }
+                }
+                return errors
+              }
+      - name: Entry
+        instanceOf: Core:Class
+        icon: mui:ShortText
+        extends:
+          - Core:Element
+        properties:
+          - name: key
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: value
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: entryValue
+            instanceOf: Core:Validation
+            execute: |
+              export default function (entry: any) {
+                let theme = entry._getComposer && entry._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                if (!theme) return []
+                const messages: string[] = theme.errorsOf(entry.value)
+                if (messages.length) {
+                  return messages.map((message: string) => ({ element: entry, message, propertyName: 'value' }))
+                }
+                // A colour of the code editor is a text Monaco reads (`isEditorColor`):
+                // no number, boolean, font or alpha(…).
+                const workspace = entry._workspace
+                const editor = workspace && workspace._get('Theme:theme.Editor')
+                const composer = entry._getComposer && entry._getComposer()
+                if (!editor || !composer || !composer.instanceOf || !composer.instanceOf._inherits(editor)) return []
+                if (theme.isEditorColor(entry.value)) return []
+                return [
+                  {
+                    element: entry,
+                    message: `La couleur « ${entry.key || entry.name} » de l'éditeur doit être un hexadécimal comme #27ffba ou un jeton couleur.`,
+                    propertyName: 'value'
+                  }
+                ]
+              }
+      - name: Override
+        instanceOf: Core:Class
+        icon: mui:Widgets
+        extends:
+          - Core:Element
+        properties:
+          - name: slots
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Block
+            composite: true
+          - name: defaultProps
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+          - name: css
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: uniqueKeys
+            instanceOf: Core:Validation
+            execute: |
+              export default function (override: any) {
+                // Two values under one key: the object literal of the file would have the
+                // same property twice, which TypeScript refuses. The key is the one the
+                // mapper writes, the key when it is filled, else the name.
+                const errors: any[] = []
+                {
+                  const seen = new Set<string>()
+                  const told = new Set<string>()
+                  for (const child of (override.defaultProps ?? [])) {
+                    const key = String(child.key || child.name || '')
+                    if (seen.has(key) && !told.has(key)) {
+                      told.add(key)
+                      errors.push({ element: override, message: `Deux valeurs de defaultProps ont la clé « ${key} ».`, propertyName: 'defaultProps' })
+                    }
+                    seen.add(key)
+                  }
+                }
+                {
+                  const seen = new Set<string>()
+                  const told = new Set<string>()
+                  for (const child of (override.slots ?? [])) {
+                    const key = String(child.key || child.name || '')
+                    if (seen.has(key) && !told.has(key)) {
+                      told.add(key)
+                      errors.push({ element: override, message: `Deux parties de cette surcharge ont la clé « ${key} ».`, propertyName: 'slots' })
+                    }
+                    seen.add(key)
+                  }
+                }
+                return errors
+              }
+      - name: Editor
+        instanceOf: Core:Class
+        icon: mui:Code
+        extends:
+          - Core:Element
+        properties:
+          - name: base
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.EditorBase
+          - name: inherit
+            instanceOf: Core:PrimitiveProperty
+            type: Core:Boolean
+          - name: rules
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.EditorRule
+            composite: true
+          - name: colors
+            instanceOf: Core:Relation
+            multiple: true
+            to: Theme:theme.Entry
+            composite: true
+        validations:
+          - name: uniqueKeys
+            instanceOf: Core:Validation
+            execute: |
+              export default function (editor: any) {
+                // Two values under one key: the object literal of the file would have the
+                // same property twice, which TypeScript refuses. The key is the one the
+                // mapper writes, the key when it is filled, else the name.
+                const errors: any[] = []
+                {
+                  const seen = new Set<string>()
+                  const told = new Set<string>()
+                  for (const child of (editor.colors ?? [])) {
+                    const key = String(child.key || child.name || '')
+                    if (seen.has(key) && !told.has(key)) {
+                      told.add(key)
+                      errors.push({ element: editor, message: `Deux couleurs de l'éditeur ont la clé « ${key} ».`, propertyName: 'colors' })
+                    }
+                    seen.add(key)
+                  }
+                }
+                return errors
+              }
+      - name: EditorRule
+        instanceOf: Core:Class
+        icon: mui:FormatColorText
+        extends:
+          - Core:Element
+        properties:
+          - name: token
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: foreground
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: fontStyle
+            instanceOf: Core:PrimitiveProperty
+            type: Theme:theme.FontStyle
+        validations:
+          - name: ruleForeground
+            instanceOf: Core:Validation
+            execute: |
+              export default function (rule: any) {
+                let theme = rule._getComposer && rule._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                if (!theme) return []
+                const messages: string[] = theme.errorsOf(rule.foreground)
+                if (messages.length) {
+                  return messages.map((message: string) => ({ element: rule, message, propertyName: 'foreground' }))
+                }
+                // The editor reads a rule's colour as hexadecimal digits without `#`
+                // (`isRuleColor`): a color token alone, or the digits themselves.
+                if (rule.foreground === undefined || rule.foreground === null || String(rule.foreground).trim() === '') return []
+                if (theme.isRuleColor(rule.foreground)) return []
+                return [
+                  {
+                    element: rule,
+                    message: `La couleur « ${rule.foreground} » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple.`,
+                    propertyName: 'foreground'
+                  }
+                ]
+              }
+      - name: DiagramPalette
+        instanceOf: Core:Class
+        icon: mui:AccountTree
+        extends:
+          - Core:Element
+        properties:
+          - name: canvasBg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: gridDot
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: defaultNodeColor
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: headerText
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: bodyText
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: bodyShade
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: borderShade
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeRelation
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeExtends
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: edgeLabel
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: outlineBorder
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: outlineBg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: diagramValues
+            instanceOf: Core:Validation
+            execute: |
+              export default function (diagram: any) {
+                const keys = [
+                  'canvasBg',
+                  'gridDot',
+                  'defaultNodeColor',
+                  'headerText',
+                  'bodyText',
+                  'bodyShade',
+                  'borderShade',
+                  'edgeRelation',
+                  'edgeExtends',
+                  'edgeLabel',
+                  'outlineBorder',
+                  'outlineBg'
+                ]
+                let theme = diagram._getComposer && diagram._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                // bodyShade and borderShade are numbers in the format (`DiagramPalette`
+                // of core), the other values colours.
+                const shades = ['bodyShade', 'borderShade']
+                const errors: any[] = []
+                for (const key of keys) {
+                  const value = diagram[key]
+                  if (value === undefined || value === null || String(value).trim() === '') {
+                    errors.push({
+                      element: diagram,
+                      message: `La valeur « ${key} » du diagramme est obligatoire.`,
+                      propertyName: key
+                    })
+                  } else if (theme) {
+                    const messages: string[] = theme.errorsOf(String(value))
+                    for (const message of messages) {
+                      errors.push({ element: diagram, message, propertyName: key })
+                    }
+                    if (messages.length) continue
+                    // What `kindOf` says the value gives in the file: the format of the
+                    // platform wants bodyShade and borderShade as numbers, the others as colours.
+                    const kind: string = theme.kindOf(String(value))
+                    if (shades.includes(key)) {
+                      if (kind !== 'number') {
+                        errors.push({
+                          element: diagram,
+                          message: `La valeur « ${key} » du diagramme doit être un nombre ou un jeton nombre.`,
+                          propertyName: key
+                        })
+                      }
+                    } else if (kind !== 'color' && kind !== 'text') {
+                      errors.push({
+                        element: diagram,
+                        message: `La valeur « ${key} » du diagramme doit être une couleur : #27ffba, un jeton couleur ou alpha(…).`,
+                        propertyName: key
+                      })
+                    }
+                  }
+                }
+                return errors
+              }
+      - name: Preview
+        instanceOf: Core:Class
+        icon: mui:Preview
+        extends:
+          - Core:Element
+        properties:
+          - name: bg
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: surface
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: primary
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: accent
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+          - name: text
+            instanceOf: Core:PrimitiveProperty
+            type: Core:String
+        validations:
+          - name: previewValues
+            instanceOf: Core:Validation
+            execute: |
+              export default function (preview: any) {
+                const keys = ['bg', 'surface', 'primary', 'accent', 'text']
+                let theme = preview._getComposer && preview._getComposer()
+                while (theme && typeof theme.errorsOf !== 'function') {
+                  theme = theme._getComposer && theme._getComposer()
+                }
+                const errors: any[] = []
+                for (const key of keys) {
+                  const value = preview[key]
+                  if (value === undefined || value === null || String(value).trim() === '') {
+                    errors.push({
+                      element: preview,
+                      message: `La valeur « ${key} » de l'aperçu est obligatoire.`,
+                      propertyName: key
+                    })
+                  } else if (theme) {
+                    const messages: string[] = theme.errorsOf(String(value))
+                    for (const message of messages) {
+                      errors.push({ element: preview, message, propertyName: key })
+                    }
+                    if (messages.length) continue
+                    // What `kindOf` says the value gives in the file: the format of the
+                    // platform wants every value as a colour.
+                    const kind: string = theme.kindOf(String(value))
+                    if (kind !== 'color' && kind !== 'text') {
+                      errors.push({
+                        element: preview,
+                        message: `La valeur « ${key} » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…).`,
+                        propertyName: key
+                      })
+                    }
+                  }
+                }
+                return errors
+              }
+version: latest

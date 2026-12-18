@@ -1,6 +1,6 @@
 # metaltura/library
 
-La bibliothèque metaltura : les quinze modèles de patrons qui écrivent une application depuis un modèle de domaine, puis son code. Ils sont dans un seul dépôt, à une seule version : un dépôt qui les emploie déclare ce dépôt une seule fois et nomme chaque modèle par son seul nom.
+La bibliothèque metaltura : les quinze modèles de patrons qui écrivent une application depuis un modèle de domaine, puis son code, et le métamodèle d'un thème d'application (`Theme`). Ils sont dans un seul dépôt, à une seule version : un dépôt qui les emploie déclare ce dépôt une seule fois et nomme chaque modèle par son seul nom.
 
 Il y a trois piles :
 
@@ -31,6 +31,7 @@ Tous sont à plat dans `models/`, un fichier par modèle.
 | `EntitiesToPlatform` | la pile de la plateforme, depuis des entités déjà dessinées | `DomainToApplication` |
 | `DomainToPlatform` | la pile de la plateforme, depuis un domaine | `EntitiesToPlatform`<br>`Domain`<br>`DomainToApplication` |
 | `PlatformToCode` | la pile de la plateforme, le code | `ApplicationToCode` |
+| `Theme` | le métamodèle d'un thème d'application de la plateforme | aucun |
 
 Un modèle de la bibliothèque nomme un autre modèle de la bibliothèque par son seul nom : il le trouve dans son propre dépôt. Les modèles système de Metaltura s'écrivent aussi par leur nom seul :
 
@@ -169,6 +170,84 @@ Un modèle produit par `v2.0.1` porte un module de l'ancienne forme : des bouton
 
 Ne retirez jamais le module lui-même ensuite : ce second geste viserait le module neuf, et le modèle produit n'aurait plus de module. Les retouches faites à la main dans l'ancien module sont perdues, comme toute retouche d'un élément produit.
 
+## Le thème
+
+- `models/Theme.yaml` — le métamodèle d'un thème d'application (PLAT-1601), dans le paquet `theme`. Un thème (`Theme`) se dessine dans un modèle qui dépend de `Theme`, à côté de l'application qu'il habille. Il ne dépend d'aucun autre modèle de la bibliothèque ni d'aucun modèle système.
+
+Un thème porte :
+
+- son nom, en minuscules, chiffres et tirets (`match2ride-backoffice`), son libellé et sa description en français et en anglais (`Text`), son mode (`dark` ou `light`) et sa case « par défaut » (`default`) ;
+- ses jetons, les valeurs nommées que les autres valeurs citent :
+  - `ColorToken` : `#rgb`, `#rrggbb`, `#rrggbbaa` ou `rgba(r, g, b, a)` ;
+  - `NumberToken` : un nombre ;
+  - `FontToken` : la famille, la police de repli (`sans-serif`, `serif` ou `monospace`) et les graisses servies ;
+- les cinq parties du format des thèmes de la plateforme :
+  - le thème MUI : `palette`, `typography`, `shape` et `transitions`, chacune un bloc (`Block`) d'entrées (`Entry`) et de blocs imbriqués, aux noms de clés de MUI ;
+  - les surcharges de composants (`Override`, nommée d'après le composant, `MuiButton`) : ses parties (`slots`, des blocs), ses propriétés par défaut (`defaultProps`, des entrées) et un texte CSS libre (`css`) ;
+  - l'éditeur de code (`Editor`) : la base, hériter ou non, les règles de coloration (`EditorRule`) et les couleurs (`colors`, des entrées à clé plate comme `editor.background`) ;
+  - le diagramme (`DiagramPalette`) : ses douze valeurs, toutes obligatoires ;
+  - l'aperçu de la page Paramètres (`Preview`) : ses cinq valeurs, toutes obligatoires ;
+- un logo facultatif, le texte d'une image SVG (`logo`).
+
+La clé écrite d'une entrée ou d'un bloc est sa `key`, sinon son nom : un nom Metaltura ne peut porter ni le point de `editor.background` ni le `&:hover` d'un sélecteur, la clé les porte. Une clé s'écrit telle quelle : `primary.main` de MUI est le bloc `primary`, puis son entrée `main`.
+
+### Une valeur
+
+Une valeur est un texte qui cite des jetons par leur nom entre accolades :
+
+- `1px solid {divider}` ;
+- `{radius}px {radius}px 0 0` ;
+- `0 2px 8px {alpha(neon, 0.3)}` : la seule dérivation, la transparence d'un jeton couleur, le facteur entre 0 et 1, comme `alpha` de MUI.
+
+Une valeur qui n'est qu'un nombre est un nombre, `true` et `false` des booléens, et une valeur qui n'est qu'un jeton prend le jeton tel qu'il est. Le texte CSS libre d'une surcharge, le libellé, la description et le logo s'écrivent tels quels : les accolades d'un `@keyframes` n'y citent rien.
+
+La fonction `partsOf(value)` d'un thème découpe une valeur en morceaux (`{ text }`, `{ token }`, `{ token, alpha }`) ou rend l'erreur ; `errorsOf(value)` y ajoute les jetons absents et les `alpha` mal visés ; `kindOf(value)` dit ce que la valeur donne dans le fichier (`number`, `boolean`, `color`, `font` ou `text`) ; `isRuleColor(value)` dit si une règle de coloration de l'éditeur sait la lire, et `isEditorColor(value)` si une couleur de l'éditeur sait la lire ; `constantOf(name)` donne la constante d'un jeton dans le fichier, et `exportName()` celle que le fichier du thème exporte (`match2rideBackofficeTheme`). Les validations et le mapper qui écrit le fichier du thème appellent les mêmes fonctions : ce que l'onglet « Erreurs » accepte est ce que le fichier sait écrire.
+
+### Les erreurs
+
+Chaque défaut laisse une ligne dans l'onglet « Erreurs », sur l'élément qui le porte, en français :
+
+- « La valeur cite le jeton « neonn », que le thème n'a pas. » ;
+- « alpha vise le jeton « radius », qui n'est pas une couleur. » ;
+- « Le facteur de alpha doit être entre 0 et 1 : 1.5. » ;
+- « La valeur ouvre une accolade sans la fermer. » ;
+- « Entre accolades, « 1px » n'est ni un jeton ni alpha(<jeton couleur>, <facteur>). » ;
+- « La couleur « #27ffbx » n'est pas une couleur lisible : #rgb, #rrggbb, #rrggbbaa ou rgba(r, g, b, a). » ;
+- « La valeur « canvasBg » du diagramme est obligatoire. » (et « … de l'aperçu ») ;
+- « La valeur « bodyShade » du diagramme doit être un nombre ou un jeton nombre. » (et « borderShade ») : le format de la plateforme les veut en nombres, comme `-45` ou `{radius}` quand `radius` est un jeton nombre ;
+- « La valeur « bg » de l'aperçu doit être une couleur : #27ffba, un jeton couleur ou alpha(…). » (et les dix couleurs du diagramme) : un nombre, `true`, `false`, un jeton nombre ou un jeton police n'y est pas une couleur ;
+- « La couleur « editor.background » de l'éditeur doit être un hexadécimal comme #27ffba ou un jeton couleur. » : l'éditeur de code ne lit qu'un jeton couleur seul, `#` suivi de 3, 4, 6 ou 8 chiffres hexadécimaux, ou un jeton couleur suivi des deux chiffres de son opacité (`{bg}60`) ; `rgba(…)`, `red`, `transparent` et `alpha(…)`, qui donne `rgba(…)`, y sont refusés ;
+- « La couleur « #808080 » d'une règle de l'éditeur doit être un jeton couleur ou des chiffres hexadécimaux sans # : 808080, par exemple. » : six ou huit chiffres, sans espace autour ; `alpha(…)` et un jeton nombre y sont refusés aussi ;
+- « Le mode de la palette est celui du thème : retirez la valeur « mode » de la palette. » : le fichier écrit le mode du thème en tête de la palette, et une valeur ou un bloc de clé `mode` l'écrirait deux fois ; le mapper ne l'écrit pas ;
+- « Deux valeurs de ce bloc ont la clé « main ». » (et « … de defaultProps », « Deux parties de cette surcharge … », « Deux couleurs de l'éditeur … ») : la clé écrite est la clé quand elle est remplie, sinon le nom ;
+- « Le nom du jeton « _ » doit avoir au moins une lettre ou un chiffre. » ;
+- « Le thème « create » donne la constante createTheme, que le fichier du thème importe déjà de MUI. » ;
+- « Les jetons « neon-light » et « neonLight » donnent la même constante NEON_LIGHT dans le fichier. » : le fichier la déclarerait deux fois ;
+- « Les thèmes « sombre2 » et « sombre-2 » donnent la même constante sombre2Theme dans l'application. », sur chacun : `main.tsx` l'importerait deux fois ;
+- « Le thème n'a pas de diagramme : ses douze valeurs sont obligatoires. » (et « … d'aperçu : ses cinq valeurs … ») ;
+- « Le nom du thème ne prend que des minuscules, des chiffres et des tirets. » ;
+- « Deux thèmes de cette application sont marqués « par défaut » : match2ride-backoffice et essai. », sur chacun des thèmes cochés.
+
+Un jeton renommé laisse en erreur chaque valeur qui citait l'ancien nom, jusqu'à ce qu'on la corrige. Une clé MUI mal orthographiée n'est pas signalée.
+
+Une couleur de l'éditeur de code s'écrit en hexadécimal : un jeton cité dans une règle de coloration ou dans `{neon}30` doit être en `#rrggbb`, sans quoi l'éditeur refuse la couleur sans que l'onglet « Erreurs » le dise.
+
+### Le fichier écrit
+
+`PlatformToCode` écrit un fichier par thème rangé dans le paquet que son mapping lit, à côté de l'application : `src/client/themes/<nom>.ts`, au format des thèmes de la plateforme (`ThemeDefinition` de `@kogitec/core/client`). Le dossier `themes` ne paraît qu'avec au moins un thème : une application sans thème garde, à l'octet, le `main.tsx` et le `package.json` d'avant.
+
+- Chaque jeton devient une constante en tête du fichier (`neonLight` donne `const NEON_LIGHT = '#…'`), et chaque valeur qui cite un jeton cite sa constante : `` `1px solid ${DIVIDER}` ``, `alpha(NEON, 0.18)`. Changer un jeton change, au remappage suivant, chaque valeur qui en dérive.
+- Le thème MUI est écrit par `createTheme(…, frFR, coreFrFR)`, avec les textes français de MUI et des sélecteurs de date, comme les thèmes de la plateforme.
+- Une couleur de règle de coloration de l'éditeur s'écrit sans `#` (`NEON.slice(1)`). Elle reste un texte même quand elle n'a que des chiffres : `808080` s'écrit `'808080'`, et non le nombre.
+- Le logo est embarqué en ligne, en `data:image/svg+xml`, dans un `createElement('img', …)` : aucun fichier `.svg` n'est importé.
+- Une police servie par la plateforme (Rubik, Nunito, Space Grotesk, JetBrains Mono) n'ajoute rien. Une autre famille fait importer au fichier chacune de ses graisses depuis son paquet fontsource (`import '@fontsource/inter/600.css'`), et le `package.json` produit reçoit ce paquet à `^5.3.0`. L'application ne nomme jamais `fonts.googleapis.com`. Une famille que fontsource ne publie pas n'est pas signalée dans l'onglet « Erreurs » : `npm install` du projet produit échoue en la nommant.
+- Avec au moins un thème, le `package.json` produit demande aussi `@mui/material` et `@mui/x-date-pickers`, que le fichier importe.
+- Avec au moins un thème, `main.tsx` importe chaque thème depuis son fichier et le passe à `Application` par `themes={[…]}`, avec le nom du thème qui s'ouvre par défaut dans `defaultTheme` : le seul thème du paquet, sinon celui que sa case « par défaut » marque, sinon le premier dans l'ordre du paquet. Une personne qui a déjà choisi un thème garde le sien.
+- Ces deux props viennent avec `@kogitec/workbench` 0.1.7, qui demande `@kogitec/core` 3 : avec un thème, le `package.json` produit demande les cinq paquets `@kogitec` à `core ^3.0.0`, `schema ^1.9.0`, `security ^1.6.0`, `socket ^1.5.0` et `workbench ^0.1.7`. Sans thème, il garde les versions d'avant.
+- Une valeur que l'onglet « Erreurs » refuse n'est pas écrite, et le journal du serveur le dit avec le chemin du thème : un jeton absent, renommé par exemple, ne laisse donc dans le fichier aucune constante qu'il ne déclare pas. Une valeur de l'aperçu ou du diagramme refusée s'écrit `''`, sauf `bodyShade` et `borderShade` qui s'écrivent `0` ; une couleur de l'éditeur refusée n'est pas écrite, et une règle de coloration refusée est écrite sans `foreground`.
+
+Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans changement n'écrit aucun commit.
+
 ## L'utiliser depuis un autre dépôt
 
 1. Déclarer la bibliothèque une seule fois, dans le `repository.yaml` à la racine du dépôt, à l'étiquette voulue :
@@ -202,7 +281,7 @@ Ne retirez jamais le module lui-même ensuite : ce second geste viserait le modu
 
    Un modèle qui branche la pile de la plateforme sur des entités déjà dessinées nomme `EntitiesToPlatform` et `PlatformToCode`, avec `Platform` et `PlatformComponents`, comme `BibliothequePlatform`. Depuis un domaine il nomme `DomainToPlatform` à la place d'`EntitiesToPlatform`, et `DomainToApplication` en plus, comme `BoutiquePlatform`.
 
-Metaltura clone ce dépôt à l'étiquette déclarée à l'ouverture de l'espace de travail. Seuls les modèles qu'un modèle de l'espace atteint par sa liste `depends` sont chargés : un modèle qui ne nomme que `EntitiesToPlatform` et `PlatformToCode` charge six modèles de la bibliothèque, pas quinze.
+Metaltura clone ce dépôt à l'étiquette déclarée à l'ouverture de l'espace de travail. Seuls les modèles qu'un modèle de l'espace atteint par sa liste `depends` sont chargés : un modèle qui ne nomme que `EntitiesToPlatform` et `PlatformToCode` charge six modèles de la bibliothèque, pas seize.
 
 Changer de version, c'est changer la ligne `version` du `repository.yaml` : aucune liste `depends` ne nomme la version.
 
