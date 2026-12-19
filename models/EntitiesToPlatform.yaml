@@ -468,7 +468,8 @@ elements:
                *
                * The list is a `Page` titled with the entity in a naive plural
                * ("Commandes"), with « Nouveau » among its actions, a `Table` of the whole
-               * width and the sentence of a list cut short. A click on a row opens the
+               * width, « Aucun document. » under an empty one and the sentence of a list
+               * cut short. A click on a row opens the
                * route of its document, and « Nouveau » the same route with the key
                * `nouveau`, for which `documentRouteOf` gives an empty document.
                * - A column and a line of the card per single field and per link to one
@@ -759,20 +760,32 @@ elements:
                 // What both compositions read: the subscription, the state of the
                 // documents, then one state per entity a link targets.
                 const all = '(scope, docs) => docs'
-                const memory = (): any[] => [
+                const memory = (ready?: string): any[] => [
                   placed('abonnement', SUBSCRIPTION, [
                     {
                       name: 'publication',
                       instanceOf: C('ElementValue'),
                       property: `${SUBSCRIPTION}.publication`,
                       value: [PUBLICATION]
-                    }
+                    },
+                    ...(ready
+                      ? [
+                          {
+                            name: 'ready',
+                            instanceOf: C('ElementValue'),
+                            property: `${SUBSCRIPTION}.ready`,
+                            value: [ready]
+                          }
+                        ]
+                      : [])
                   ]),
                   state(many, path, true, all),
                   ...targets.map((target: any) => state(stateOf(target), pathOf(target), true, all))
                 ]
 
-                // `<Entity>List`: the page of the list. The name of a column is the name
+                // `<Entity>List`: the page of the list. `pret` says the first documents
+                // have arrived: « Aucun document. » waits for it, so that a list still
+                // loading does not read as empty. The name of a column is the name
                 // of the value it shows in the row; the label of each link to a document
                 // is computed in each row.
                 const list = {
@@ -781,7 +794,8 @@ elements:
                   into: 'elements',
                   content: placed('racine', COLUMN, [
                     zone(COLUMN, 'children', [
-                      ...memory(),
+                      state('pret', 'Core:Boolean', false),
+                      ...memory(`${LIST}.racine.children.pret`),
                       placed('page', PAGE, [
                         written(PAGE, `${this.labelOf(entity.name)}s`, 'title'),
                         zone(PAGE, 'actions', [button('nouveau', 'Nouveau', 'New', [toDocument('nouveau')])]),
@@ -812,6 +826,9 @@ elements:
                                 )
                               : read(TABLE, 'items', `${LIST}.racine.children.${many}`),
                             event(TABLE, 'onSelect', [toDocument()])
+                          ]),
+                          when('siVide', `(scope) => scope.pret === true && (scope.${many} ?? []).length === 0`, [
+                            text('vide', 'Aucun document.', 'No document.')
                           ]),
                           // The sentence of a list cut short, as soon as the state holds as many
                           // documents as the publication sends.
