@@ -1264,6 +1264,163 @@ elements:
               export default function (name) {
                 return `${name.charAt(0).toLowerCase()}${name.slice(1)}`
               }
+          - name: featuresOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * What the document of an entity holds (PLAT-919), in the order of the
+               * entity: its fields then its relations, those of the entities it extends
+               * first (`describeEntity.ts`), each name once; `_id` is the key, not a
+               * feature. Each is `{ name, owner, multiple, mandatory, text }`, `owner`
+               * being the entity that declares it, with:
+               * - `link` and `target` for a link to a document, when the document keeps it
+               *   as a key (PLAT-1293 CF3): not composite, without opposite, and aiming at a
+               *   document (Q13 of PLAT-1046);
+               * - `part` and `target` for a composition, whose parts are kept in the
+               *   document: composite, towards an entity that is not a document.
+               *
+               * A relation that is neither is not in the document: it is left out.
+               * `entities` are the entities the Stack kept, where the name of a target is
+               * found, as in `targetOf`.
+               */
+              export default function (entity, entities) {
+                const lineage: any[] = []
+                for (
+                  let owner: any = entity;
+                  owner && !lineage.includes(owner);
+                  owner = ([] as any[]).concat(owner.extends ?? [])[0]
+                )
+                  lineage.unshift(owner)
+                const text = e('Core:String')
+                const taken = new Set<string>(['_id'])
+                const features: any[] = []
+                for (const owner of lineage) {
+                  for (const field of owner.fields ?? []) {
+                    if (!field.type || taken.has(field.name)) continue
+                    taken.add(field.name)
+                    features.push({
+                      name: field.name,
+                      owner,
+                      multiple: !!field.multiple,
+                      mandatory: !!field.mandatory,
+                      text: field.type === text
+                    })
+                  }
+                  for (const relation of owner.relations ?? []) {
+                    if (!relation.type || taken.has(relation.name)) continue
+                    taken.add(relation.name)
+                    const feature = {
+                      name: relation.name,
+                      owner,
+                      multiple: !!relation.multiple,
+                      mandatory: !!relation.mandatory
+                    }
+                    if (relation.composite) {
+                      const type: any = relation.type
+                      const target =
+                        typeof type === 'string'
+                          ? entities.find((other: any) => other.name === type.replace(/^.*[:.]/, ''))
+                          : type
+                      if (target && !this.isDocument(target)) features.push({ ...feature, part: true, target })
+                    } else if (!relation.opposite) {
+                      const target = this.targetOf(relation, entities)
+                      if (target) features.push({ ...feature, link: true, target })
+                    }
+                  }
+                }
+                return features
+              }
+          - name: identityFieldsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: features
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * The features of the identity band, above the tabs of the page of a
+               * document (R19 of PLAT-919): the ones that say which document it is.
+               * - The field that names it (`labelFieldOf`) first, then its mandatory
+               *   single features in the order of the entity, six at most.
+               * - With less than three, the single features that follow complete it up to
+               *   three.
+               *
+               * A single feature is a field of one value or a link to one document. An
+               * order of the Boutique has `numero`, `date` and `client`. `features` are
+               * those `featuresOf` gives, and this is a choice among them.
+               */
+              export default function (entity, features) {
+                const single = features.filter((feature: any) => !feature.multiple && !feature.part)
+                const label = this.labelFieldOf(entity)
+                const identity = [
+                  ...single.filter((feature: any) => feature.name === label),
+                  ...single.filter((feature: any) => feature.name !== label && feature.mandatory)
+                ].slice(0, 6)
+                for (const feature of single)
+                  if (identity.length < 3 && !identity.includes(feature)) identity.push(feature)
+                return identity
+              }
+          - name: isShort
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether an element is short (R25 of PLAT-919): no composition of its own and
+               * six single features at most. The tab of a short element is a table changed
+               * in place, the tab of any other a list beside a form.
+               *
+               * A field or a link of several values makes its element long: the table has
+               * cells for single values only, and nobody could change it there.
+               */
+              export default function (entity, entities) {
+                const features = this.featuresOf(entity, entities)
+                return (
+                  features.length <= 6 &&
+                  !features.some((feature: any) => feature.part || feature.multiple)
+                )
+              }
       - name: EntitiesToPlatformStack
         instanceOf: Core:Class
         icon: mui:Apps
