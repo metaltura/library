@@ -296,8 +296,8 @@ elements:
                       )
                   })
                 )
-                const screens = held.flatMap(({ entity, parents }: any) => [
-                  ...this.screenCompositionsOf(entity, entity.name, entities, module.name, parents),
+                const screens = held.flatMap(({ entity, parents, held: under }: any) => [
+                  ...this.screenCompositionsOf(entity, entity.name, entities, module.name, parents, under),
                   this.publicationOf(entity, entity.name, entities, parents)
                 ])
                 const named = `${application}Application`
