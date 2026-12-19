@@ -297,3 +297,6 @@ elements:
                             en: Only the first 100 documents are shown.
                             fr: Seuls les 100 premiers documents sont affichés.
 version: latest
+depends:
+  - Platform
+  - PlatformComponents
