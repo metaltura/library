@@ -1,3 +1,299 @@
 name: PlatformPages
 instanceOf: Core:Model
+elements:
+  - name: PageDocument
+    instanceOf: Platform:component.Composition
+    properties:
+      - name: title
+        instanceOf: Platform:component.I18nTextProperty
+      - name: back
+        instanceOf: Platform:component.I18nTextProperty
+      - name: saved
+        instanceOf: Platform:component.BooleanProperty
+      - name: onBack
+        instanceOf: Platform:component.EventProperty
+      - name: onDelete
+        instanceOf: Platform:component.EventProperty
+      - name: children
+        instanceOf: Platform:component.ZoneProperty
+    content:
+      name: racine
+      instanceOf: Platform:component.ComponentInstance
+      component: PlatformComponents:layout.Page
+      values:
+        - name: title
+          instanceOf: Platform:component.I18nTextValue
+          property: PlatformComponents:layout.Page.title
+          source: PlatformPages:PageDocument.title
+        - name: actions
+          instanceOf: Platform:component.ZoneValue
+          property: PlatformComponents:layout.Page.actions
+          children:
+            - name: retour
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:inputs.Button
+              values:
+                - name: text
+                  instanceOf: Platform:component.I18nTextValue
+                  property: PlatformComponents:inputs.Button.text
+                  source: PlatformPages:PageDocument.back
+                - name: variant
+                  instanceOf: Platform:component.EnumValue
+                  property: PlatformComponents:inputs.Button.variant
+                  value: text
+                - name: onClick
+                  instanceOf: Platform:component.EventValue
+                  property: PlatformComponents:inputs.Button.onClick
+                  actions:
+                    - name: lever
+                      instanceOf: Platform:actions.RaiseEvent
+                      event: PlatformPages:PageDocument.onBack
+            - name: modifications
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:data.FormChanges
+              values: []
+            - name: siEnregistre
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.If
+              values:
+                - name: condition
+                  instanceOf: Platform:component.BooleanValue
+                  property: PlatformComponents:logic.If.condition
+                  source: PlatformPages:PageDocument.saved
+                - name: children
+                  instanceOf: Platform:component.ZoneValue
+                  property: PlatformComponents:logic.If.children
+                  children:
+                    - name: annuler
+                      instanceOf: Platform:component.ComponentInstance
+                      component: PlatformComponents:inputs.Button
+                      values:
+                        - name: text
+                          instanceOf: Platform:component.I18nTextValue
+                          property: PlatformComponents:inputs.Button.text
+                          value:
+                            name: value
+                            instanceOf: Platform:I18nString
+                            en: Cancel
+                            fr: Annuler
+                        - name: onClick
+                          instanceOf: Platform:component.EventValue
+                          property: PlatformComponents:inputs.Button.onClick
+                          actions:
+                            - name: annuler
+                              instanceOf: Platform:actions.ResetForm
+                - name: else
+                  instanceOf: Platform:component.ZoneValue
+                  property: PlatformComponents:logic.If.else
+                  children:
+                    - name: annulerNouveau
+                      instanceOf: Platform:component.ComponentInstance
+                      component: PlatformComponents:inputs.Button
+                      values:
+                        - name: text
+                          instanceOf: Platform:component.I18nTextValue
+                          property: PlatformComponents:inputs.Button.text
+                          value:
+                            name: value
+                            instanceOf: Platform:I18nString
+                            en: Cancel
+                            fr: Annuler
+                        - name: onClick
+                          instanceOf: Platform:component.EventValue
+                          property: PlatformComponents:inputs.Button.onClick
+                          actions:
+                            - name: annuler
+                              instanceOf: Platform:actions.ResetForm
+                            - name: lever
+                              instanceOf: Platform:actions.RaiseEvent
+                              event: PlatformPages:PageDocument.onBack
+            - name: enregistrer
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:inputs.Button
+              values:
+                - name: text
+                  instanceOf: Platform:component.I18nTextValue
+                  property: PlatformComponents:inputs.Button.text
+                  value:
+                    name: value
+                    instanceOf: Platform:I18nString
+                    en: Save
+                    fr: Enregistrer
+                - name: type
+                  instanceOf: Platform:component.EnumValue
+                  property: PlatformComponents:inputs.Button.type
+                  value: submit
+                - name: variant
+                  instanceOf: Platform:component.EnumValue
+                  property: PlatformComponents:inputs.Button.variant
+                  value: contained
+        - name: children
+          instanceOf: Platform:component.ZoneValue
+          property: PlatformComponents:layout.Page.children
+          children:
+            - name: contenu
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.ZoneContent
+              values:
+                - name: zone
+                  instanceOf: Platform:component.ElementValue
+                  property: PlatformComponents:logic.ZoneContent.zone
+                  value:
+                    - PlatformPages:PageDocument.children
+            - name: siSupprimable
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.If
+              values:
+                - name: condition
+                  instanceOf: Platform:component.BooleanValue
+                  property: PlatformComponents:logic.If.condition
+                  source: PlatformPages:PageDocument.saved
+                - name: children
+                  instanceOf: Platform:component.ZoneValue
+                  property: PlatformComponents:logic.If.children
+                  children:
+                    - name: pied
+                      instanceOf: Platform:component.ComponentInstance
+                      component: PlatformComponents:layout.Column
+                      values:
+                        - name: gap
+                          instanceOf: Platform:component.NumberValue
+                          property: PlatformComponents:layout.Column.gap
+                          value: 2
+                        - name: children
+                          instanceOf: Platform:component.ZoneValue
+                          property: PlatformComponents:layout.Column.children
+                          children:
+                            - name: separateur
+                              instanceOf: Platform:component.ComponentInstance
+                              component: PlatformComponents:layout.Divider
+                              values: []
+                            - name: zoneSupprimer
+                              instanceOf: Platform:component.ComponentInstance
+                              component: PlatformComponents:layout.Row
+                              values:
+                                - name: children
+                                  instanceOf: Platform:component.ZoneValue
+                                  property: PlatformComponents:layout.Row.children
+                                  children:
+                                    - name: supprimer
+                                      instanceOf: Platform:component.ComponentInstance
+                                      component: PlatformComponents:inputs.Button
+                                      values:
+                                        - name: text
+                                          instanceOf: Platform:component.I18nTextValue
+                                          property: PlatformComponents:inputs.Button.text
+                                          value:
+                                            name: value
+                                            instanceOf: Platform:I18nString
+                                            en: Delete
+                                            fr: Supprimer
+                                        - name: color
+                                          instanceOf: Platform:component.EnumValue
+                                          property: PlatformComponents:inputs.Button.color
+                                          value: error
+                                        - name: onClick
+                                          instanceOf: Platform:component.EventValue
+                                          property: PlatformComponents:inputs.Button.onClick
+                                          actions:
+                                            - name: lever
+                                              instanceOf: Platform:actions.RaiseEvent
+                                              event: PlatformPages:PageDocument.onDelete
+    formEntity: Platform:Doc
+  - name: PageListe
+    instanceOf: Platform:component.Composition
+    properties:
+      - name: title
+        instanceOf: Platform:component.I18nTextProperty
+      - name: empty
+        instanceOf: Platform:component.BooleanProperty
+      - name: cut
+        instanceOf: Platform:component.BooleanProperty
+      - name: actions
+        instanceOf: Platform:component.ZoneProperty
+      - name: children
+        instanceOf: Platform:component.ZoneProperty
+    content:
+      name: racine
+      instanceOf: Platform:component.ComponentInstance
+      component: PlatformComponents:layout.Page
+      values:
+        - name: title
+          instanceOf: Platform:component.I18nTextValue
+          property: PlatformComponents:layout.Page.title
+          source: PlatformPages:PageListe.title
+        - name: actions
+          instanceOf: Platform:component.ZoneValue
+          property: PlatformComponents:layout.Page.actions
+          children:
+            - name: boutons
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.ZoneContent
+              values:
+                - name: zone
+                  instanceOf: Platform:component.ElementValue
+                  property: PlatformComponents:logic.ZoneContent.zone
+                  value:
+                    - PlatformPages:PageListe.actions
+        - name: children
+          instanceOf: Platform:component.ZoneValue
+          property: PlatformComponents:layout.Page.children
+          children:
+            - name: contenu
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.ZoneContent
+              values:
+                - name: zone
+                  instanceOf: Platform:component.ElementValue
+                  property: PlatformComponents:logic.ZoneContent.zone
+                  value:
+                    - PlatformPages:PageListe.children
+            - name: siVide
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.If
+              values:
+                - name: condition
+                  instanceOf: Platform:component.BooleanValue
+                  property: PlatformComponents:logic.If.condition
+                  source: PlatformPages:PageListe.empty
+                - name: children
+                  instanceOf: Platform:component.ZoneValue
+                  property: PlatformComponents:logic.If.children
+                  children:
+                    - name: vide
+                      instanceOf: Platform:component.ComponentInstance
+                      component: PlatformComponents:infos.Text
+                      values:
+                        - name: text
+                          instanceOf: Platform:component.I18nTextValue
+                          property: PlatformComponents:infos.Text.text
+                          value:
+                            name: value
+                            instanceOf: Platform:I18nString
+                            en: No document.
+                            fr: Aucun document.
+            - name: siCoupee
+              instanceOf: Platform:component.ComponentInstance
+              component: PlatformComponents:logic.If
+              values:
+                - name: condition
+                  instanceOf: Platform:component.BooleanValue
+                  property: PlatformComponents:logic.If.condition
+                  source: PlatformPages:PageListe.cut
+                - name: children
+                  instanceOf: Platform:component.ZoneValue
+                  property: PlatformComponents:logic.If.children
+                  children:
+                    - name: coupee
+                      instanceOf: Platform:component.ComponentInstance
+                      component: PlatformComponents:infos.Text
+                      values:
+                        - name: text
+                          instanceOf: Platform:component.I18nTextValue
+                          property: PlatformComponents:infos.Text.text
+                          value:
+                            name: value
+                            instanceOf: Platform:I18nString
+                            en: Only the first 100 documents are shown.
+                            fr: Seuls les 100 premiers documents sont affichés.
 version: latest
