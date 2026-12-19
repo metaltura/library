@@ -144,7 +144,7 @@ Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités
   - `documentRouteOf` : la route d'un document, un paramètre par parent puis le sien, et le document de la clé. Pour la clé `nouveau`, le document est vide, et porte la clé de son parent quand il en a un ;
   - `rootsOf` : les entités marquées `root`, ou tous les documents quand aucune ne l'est ;
   - `holderOf` : le document sous lequel un autre est rangé, et le lien qui garde sa clé ;
-  - `holdersOf` : les documents qui ont un écran, chacun avec la chaîne de ses parents, du plus haut au plus bas. Les deux patrons l'appellent une fois et donnent cette chaîne à `documentRouteOf`, `screenCompositionsOf` et `publicationOf` ;
+  - `holdersOf` : les documents qui ont un écran, chacun avec la chaîne de ses parents, du plus haut au plus bas, et les documents rangés juste sous lui. Les deux patrons l'appellent une fois. Ils donnent la chaîne à `documentRouteOf`, `screenCompositionsOf` et `publicationOf`, et les documents rangés sous lui à `screenCompositionsOf` ;
   - `moduleOf` : le module, ses routes et son menu, une entrée par document sans parent ;
   - `applicationOf` : l'application qui nomme le module ;
   - `targetOf` : le document au bout d'un lien, l'entité elle-même ou celle de ce nom parmi les entités gardées ;
@@ -165,8 +165,9 @@ Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités
 
     - `<Entité>List`, absente pour un document rangé sous un autre : le champ qui nomme le document et les champs obligatoires se voient toujours, les autres à partir d'un écran moyen, les dates techniques à partir d'un grand écran. « Nouveau » manque quand un champ obligatoire garde un secret : aucun formulaire ne pourrait le remplir ;
     - `<Entité>Identite` : de un à six champs qui disent de quel document il s'agit ;
-    - `<Entité>General` : les autres champs, puis une section par composition d'une seule partie, puis les dates techniques sous « Suivi » ;
+    - `<Entité>General` : les autres champs, puis une section par composition d'une seule partie, puis une section par relation vers un seul document rangé sous lui (« Ouvrir », ou « Créer » quand il n'existe pas), puis les dates techniques sous « Suivi » ;
     - `<Entité><Lien>` : un onglet par composition de plusieurs parties, un tableau modifiable pour un élément court, une liste et un formulaire sinon. La propriété `presentation` de son `SubForm` se change à la main, et la passe suivante du Mapping garde ce choix ;
+    - `<Entité><Relation>` : un onglet par relation vers plusieurs documents rangés sous lui, titré avec leur nombre (« Subscriptions (2) »). Il porte un tableau en lecture, du plus récent au plus ancien, et « Nouveau ». Un clic ouvre la page du document. Ces documents s'enregistrent sur leur propre page, pas avec leur parent. La page s'y abonne et les donne à la composition par ses propriétés : `attached`, `parent`, `ready` et la clé de chaque parent plus haut ;
     - sans composition de plusieurs parties, la page n'a pas d'onglets ;
     - un nom déjà pris par une entité reçoit le suffixe `Partie` ;
   - `featuresOf` : ce que le document d'une entité contient, le champ qui le nomme d'abord, puis dans l'ordre : ses champs, ses liens vers un document et ses compositions, ceux des entités qu'elle étend compris ;
