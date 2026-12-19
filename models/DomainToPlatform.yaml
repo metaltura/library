@@ -242,6 +242,9 @@ elements:
                *   writes (called by `mapAll`: it gives two routes), and a menu entry per
                *   entity that opens its list. The names and the routes come from the same
                *   list: an entity without a screen has neither a route nor an entry;
+               *   An entity that lives under another (`holderOf`, R38, R39 of PLAT-919) has
+               *   its screen, its publication and the route of one of its documents only,
+               *   whose address has the key of each parent;
                * - the application of the domain (R8 of PLAT-1324), `<Domain>Application`,
                *   which names the module, without a home route. An entity of the domain
                *   that already bears this name wins: the application is not written, and
@@ -276,17 +279,26 @@ elements:
                   Object.assign(map(entity, entityToEntity), { into: 'elements' })
                 )
                 const screened = this.screenedOf(entities)
-                const shown = kept.filter((entity: any) =>
-                  screened.some((modelled: any) => modelled.name === entity.name)
-                )
+                const held: any[] = this.holdersOf(entities, screened)
                 const module = this.moduleOf(
                   application,
-                  shown.map((entity: any) => entity.name),
-                  shown.flatMap((entity: any) => mapAll(entity, entityToScreen))
+                  held.filter(({ parents }: any) => !parents.length).map(({ entity }: any) => entity.name),
+                  held.flatMap(({ entity, parents }: any) => {
+                    const drawn = kept.find((other: any) => other.name === entity.name)
+                    const routes: any[] = mapAll(drawn, entityToScreen)
+                    if (!parents.length) return routes
+                    // The route stays the one of its mapper: what was changed by hand in it is
+                    // kept.
+                    return routes
+                      .filter((route: any) => route.name === entity.name)
+                      .map((route: any) =>
+                        Object.assign(route, this.documentRouteOf(entity.name, entity.name, parents))
+                      )
+                  })
                 )
-                const screens = screened.flatMap((entity: any) => [
-                  ...this.screenCompositionsOf(entity, entity.name, entities, module.name),
-                  this.publicationOf(entity, entity.name, entities)
+                const screens = held.flatMap(({ entity, parents }: any) => [
+                  ...this.screenCompositionsOf(entity, entity.name, entities, module.name, parents),
+                  this.publicationOf(entity, entity.name, entities, parents)
                 ])
                 const named = `${application}Application`
                 const holder = kept.find((entity: any) => entity.name === named)
