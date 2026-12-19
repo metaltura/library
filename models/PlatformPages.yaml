@@ -1,0 +1,3 @@
+name: PlatformPages
+instanceOf: Core:Model
+version: latest
