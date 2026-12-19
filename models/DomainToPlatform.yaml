@@ -8,7 +8,7 @@ elements:
         instanceOf: Core:Class
         icon: mui:ViewInAr
         extends:
-          - DomainToApplication:app.DomainPattern
+          - DomainToPlatform:platform.EntityPattern
         properties:
           - name: map
             instanceOf: Core:FunctionProperty
@@ -115,7 +115,7 @@ elements:
         instanceOf: Core:Class
         icon: mui:Shortcut
         extends:
-          - DomainToApplication:app.DomainPattern
+          - DomainToPlatform:platform.EntityPattern
         properties:
           - name: map
             instanceOf: Core:FunctionProperty
@@ -321,6 +321,86 @@ elements:
         source: Domain:entities.Entity
         target: Platform:Module
         outputRelation: Platform:Module.routes
+      - name: EntityPattern
+        instanceOf: Core:Class
+        abstract: true
+        icon: mui:ViewInAr
+        extends:
+          - DomainToApplication:app.DomainPattern
+        properties:
+          - name: embeddedOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: model
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Model
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Domain:entities.Entity
+            code: |
+              /**
+               * The entities of a domain kept inside the document that composes them
+               * (R3, R4 of PLAT-919): `LigneDeCommande`, that `Commande.lignes` composes.
+               * Every other entity is a document.
+               *
+               * An entity is kept inside when a composition of another entity targets it
+               * and no plain link does: the platform keeps a link as the key of its target,
+               * and only a document has a key. The relations are those of each entity, its
+               * ancestors' included, since `entityToEntity` copies them.
+               *
+               * - The return of a composition (`LigneDeCommande.commande`, opposite of
+               *   `Commande.lignes`) is not a link: an entity kept inside does not say
+               *   which document holds it. It becomes one when its entity is a document.
+               * - Entities that compose each other in a circle, with no document above
+               *   them, would be kept nowhere: the first one, in reading order, is a
+               *   document.
+               */
+              export default function (model) {
+                const entities: any[] = this.entitiesOf(model)
+                const relations = new Map<any, any[]>(
+                  entities.map((entity: any) => [
+                    entity,
+                    this.relationsOf(entity).filter((relation: any) => !!relation.type)
+                  ])
+                )
+                const all = entities.flatMap((entity: any) => relations.get(entity) ?? [])
+                const isReturn = (relation: any, entity: any): boolean =>
+                  all.some(
+                    (other: any) =>
+                      !!other.composite &&
+                      other.type === entity &&
+                      (other.opposite === relation || relation.opposite === other)
+                  )
+                const composed = new Set<any>()
+                const documents = new Set<any>()
+                for (const entity of entities)
+                  for (const relation of relations.get(entity) ?? []) {
+                    if (!relation.composite) {
+                      if (!isReturn(relation, entity)) documents.add(relation.type)
+                    } else if (relation.type !== entity) composed.add(relation.type)
+                  }
+                for (const entity of entities) if (!composed.has(entity)) documents.add(entity)
+
+                for (;;) {
+                  // A document keeps its links, the return of a composition included. A
+                  // set gives its new members to the loop that reads it.
+                  for (const entity of documents)
+                    for (const relation of relations.get(entity) ?? [])
+                      if (!relation.composite) documents.add(relation.type)
+                  const reached = new Set<any>(documents)
+                  for (const entity of reached)
+                    for (const relation of relations.get(entity) ?? [])
+                      if (relation.composite) reached.add(relation.type)
+                  const lost = entities.find((entity: any) => !reached.has(entity))
+                  if (!lost) return entities.filter((entity: any) => !documents.has(entity))
+                  documents.add(lost)
+                }
+              }
   - name: PatternsClassDiagram
     instanceOf: Diagram:core.Diagram
     type: Uml:ClassDiagram
