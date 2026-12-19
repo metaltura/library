@@ -28,7 +28,8 @@ Tous sont à plat dans `models/`, un fichier par modèle.
 | `NodeReactToCode` | la pile Node + React, le code | `Application`<br>`ApplicationToCode`<br>`Node`<br>`React` |
 | `DomainToSpringAngular` | la pile Spring + Angular, du domaine vers l'application | `Domain`<br>`Application`<br>`DomainToApplication`<br>`Spring`<br>`Angular` |
 | `SpringAngularToCode` | la pile Spring + Angular, le code | `Application`<br>`ApplicationToCode`<br>`Spring`<br>`Angular` |
-| `EntitiesToPlatform` | la pile de la plateforme, depuis des entités déjà dessinées | `DomainToApplication` |
+| `PlatformPages` | les pages que partagent tous les écrans produits : la liste et le document | aucun |
+| `EntitiesToPlatform` | la pile de la plateforme, depuis des entités déjà dessinées | `DomainToApplication`<br>`PlatformPages` |
 | `DomainToPlatform` | la pile de la plateforme, depuis un domaine | `EntitiesToPlatform`<br>`Domain`<br>`DomainToApplication` |
 | `PlatformToCode` | la pile de la plateforme, le code | `ApplicationToCode` |
 | `Theme` | le métamodèle d'un thème d'application de la plateforme | aucun |
@@ -117,6 +118,9 @@ Les patrons qui écrivent, depuis un modèle de domaine, une application avec un
 Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités déjà dessinées, une application de la plateforme, puis son projet npm sur les paquets `@kogitec/*` publiés. Contrairement aux deux autres piles, elle écrit directement dans le modèle `Platform` sans passer par une Application.
 
 - `models/DomainToPlatform.yaml` — la pile depuis un domaine (PLAT-720), dans le paquet `platform`. Le patron de tête `domainToPlatform` produit une entité modélisée par entité du domaine (`Platform:Entity`, qui hérite de `Platform:Doc` : un document rangé dans Mongo, avec une copie des champs de ses parents et ses relations, dont l'opposée est recopiée). Une entité qu'une composition du domaine vise et qu'aucun lien simple ne vise n'est pas un document mais une partie (PLAT-919) : `LigneDeCommande` est rangée dans `Commande.lignes`, sans page, ni route, ni entrée du menu, et sans le lien de retour vers sa commande. Une entité visée aussi par un lien simple reste un document, car un lien ne peut viser qu'un document ; le journal du serveur le dit (« `<chemin>` : visée par un lien, reste un document »). Il produit ensuite le module du domaine, son menu et son application (PLAT-1324). Le module porte deux routes par entité qui a un écran : la route de sa liste (`Clients`, à l'adresse `/boutique/clients`) et la route d'un document (`Client`, à l'adresse `/boutique/client/<clé>`), écrites par `entityToScreen`. Le menu a une entrée par entité (`ClientMenu`) qui ouvre sa liste. L'application (`BoutiqueApplication`) nomme le module, sans route d'accueil. Chaque entité qui a un écran reçoit aussi, à la racine du modèle produit, sa liste, son écran et sa publication (PLAT-1046). La route de la liste pose `<Entité>List`, une page pleine largeur : le titre au pluriel, le bouton « Nouveau » et le tableau des documents (PLAT-919). Un clic sur une ligne ouvre la route de ce document ; « Nouveau » ouvre la même route avec la clé `nouveau` (`/boutique/client/nouveau`), qui donne un document vide. La page de la route d'un document tient le document de l'adresse et pose une carte de `<Entité>Screen`, la page où le document entier se modifie, ses parties comprises, en un seul enregistrement. Le modèle produit dépend de `PlatformComponents`, le catalogue des composantes que ces écrans posent. Le patron de tête est la classe `DomainToPlatformStack`, et son instance `domainToPlatform`. Le module, ses routes, son menu, l'application et l'écran de chaque entité sont écrits par les fonctions de `EntitiesToPlatform:platform.ScreenPattern` (PLAT-1459) : une correction de l'écran vaut pour les deux patrons.
+- `models/PlatformPages.yaml` — les deux pages que partagent tous les écrans produits (PLAT-919). Les modifier change toutes les listes ou tous les documents :
+  - `PageListe` : le titre, les boutons, le contenu et les phrases d'une liste vide ou coupée à 100 documents ;
+  - `PageDocument` : le titre, le retour à la liste, « Annuler », « Enregistrer », le contenu et « Supprimer ». Elle vit dans le formulaire d'un document quelconque (`formEntity: Platform:Doc`).
 - `models/EntitiesToPlatform.yaml` — le patron d'un modèle d'entités déjà dessinées (PLAT-1459), dans le paquet `platform`. Le patron de tête `entitiesToPlatform` se branche sur un modèle ou un package dont les éléments sont des entités de la plateforme (`Platform:Entity`). Il n'écrit aucune entité : il écrit dans la cible de son Mapping le module de la source et son application (`BibliothequeApplication`), et rien d'autre.
   - Le module porte le nom de la source en minuscules (`bibliotheque`) et son titre est ce nom mis en mots.
   - Chaque document de la source, packages compris et dans l'ordre de lecture, a la route de sa liste (`Livres`, à l'adresse `/bibliotheque/livres`), la route d'un document (`Livre`, à l'adresse `/bibliotheque/livre/<clé>`) et une entrée du menu (`LivreMenu`). Sa liste, son écran et sa publication sont écrits dans la cible comme pour un domaine, la page de la route de la liste est la liste elle-même, et celle de la route d'un document pose l'écran. Ils nomment l'entité là où elle est dessinée (`Bibliotheque:Livre`).
@@ -134,14 +138,29 @@ Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités
   - `applicationOf` : l'application qui nomme le module ;
   - `targetOf` : le document au bout d'un lien, l'entité elle-même ou celle de ce nom parmi les entités gardées ;
   - `labelFieldOf` : le champ qui nomme un document, par la règle de la plateforme (le premier texte simple, sinon `_id`) ;
-  - `screenCompositionsOf` : la page de liste (`<Entité>List`) et la page d'un document (`<Entité>Screen`), depuis PLAT-919. Elle reçoit le nom du module, pour nommer les deux routes de l'entité. La page d'un document est un seul formulaire :
-    - l'en-tête porte le titre, le nombre de modifications non enregistrées, « Annuler » et « Enregistrer » ; un document neuf enregistré passe sur sa route ;
-    - une bande de trois à six champs dit de quel document il s'agit ;
-    - l'onglet « Général » porte les autres champs, puis une section par composition d'une seule partie ;
-    - chaque composition de plusieurs parties a son onglet : un tableau modifiable pour un élément court, une liste et un formulaire sinon. La propriété `presentation` de son `SubForm` se change à la main, et la passe suivante du Mapping garde ce choix ;
+  - `screenCompositionsOf` : les compositions d'un document, depuis PLAT-919. Chacune s'ouvre et se modifie seule dans l'éditeur d'écran. Elle reçoit le nom du module, pour nommer les deux routes de l'entité :
+
+    ```
+    CommandeList
+    └ PageListe
+    CommandeScreen
+    └ Formulaire
+      └ PageDocument
+        ├ CommandeIdentite
+        └ Onglets
+          ├ CommandeGeneral
+          └ CommandeLignes
+    ```
+
+    - `<Entité>List` : le champ qui nomme le document et les champs obligatoires se voient toujours, les autres à partir d'un écran moyen, les dates techniques à partir d'un grand écran. « Nouveau » manque quand un champ obligatoire garde un secret : aucun formulaire ne pourrait le remplir ;
+    - `<Entité>Identite` : de un à six champs qui disent de quel document il s'agit ;
+    - `<Entité>General` : les autres champs, puis une section par composition d'une seule partie, puis les dates techniques sous « Suivi » ;
+    - `<Entité><Lien>` : un onglet par composition de plusieurs parties, un tableau modifiable pour un élément court, une liste et un formulaire sinon. La propriété `presentation` de son `SubForm` se change à la main, et la passe suivante du Mapping garde ce choix ;
     - sans composition de plusieurs parties, la page n'a pas d'onglets ;
-    - « Supprimer » est au bas de la page d'un document déjà enregistré ;
-  - `featuresOf` : ce que le document d'une entité contient, dans l'ordre : ses champs, ses liens vers un document et ses compositions, ceux des entités qu'elle étend compris ;
+    - un nom déjà pris par une entité reçoit le suffixe `Partie` ;
+  - `featuresOf` : ce que le document d'une entité contient, le champ qui le nomme d'abord, puis dans l'ordre : ses champs, ses liens vers un document et ses compositions, ceux des entités qu'elle étend compris ;
+  - `isSecret` : si le nom d'un champ dit qu'il garde un secret (`passwordHash`, `token`, `otp`). Aucun écran ne le montre, mais la publication envoie encore le document entier au navigateur ;
+  - `isTechnical` : si le nom d'un champ dit que le système l'écrit (`createdAt`, `updatedAt`) ;
   - `identityFieldsOf` : les champs de la bande, le champ qui nomme le document d'abord, puis les champs obligatoires ;
   - `isShort` : si un élément est court, c'est-à-dire sans composition, sans champ à plusieurs valeurs et avec six champs au plus ;
   - `publicationOf` : la publication (`<Entité>Publication`) que l'écran demande, avec le document de chaque lien vers un seul document ;
@@ -291,7 +310,7 @@ Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans chan
 
    Un modèle qui branche la pile de la plateforme sur des entités déjà dessinées nomme `EntitiesToPlatform` et `PlatformToCode`, avec `Platform` et `PlatformComponents`, comme `BibliothequePlatform`. Depuis un domaine il nomme `DomainToPlatform` à la place d'`EntitiesToPlatform`, et `DomainToApplication` en plus, comme `BoutiquePlatform`.
 
-Metaltura clone ce dépôt à l'étiquette déclarée à l'ouverture de l'espace de travail. Seuls les modèles qu'un modèle de l'espace atteint par sa liste `depends` sont chargés : un modèle qui ne nomme que `EntitiesToPlatform` et `PlatformToCode` charge six modèles de la bibliothèque, pas seize.
+Metaltura clone ce dépôt à l'étiquette déclarée à l'ouverture de l'espace de travail. Seuls les modèles qu'un modèle de l'espace atteint par sa liste `depends` sont chargés : un modèle qui ne nomme que `EntitiesToPlatform` et `PlatformToCode` charge sept modèles de la bibliothèque, pas dix-sept.
 
 Changer de version, c'est changer la ligne `version` du `repository.yaml` : aucune liste `depends` ne nomme la version.
 
