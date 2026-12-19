@@ -1396,11 +1396,12 @@ elements:
               multiple: true
             code: |
               /**
-               * What the document of an entity holds (PLAT-919), in the order of the
-               * entity: its fields then its relations, those of the entities it extends
-               * first (`describeEntity.ts`), each name once; `_id` is the key, not a
-               * feature. Each is `{ name, owner, multiple, mandatory, text }`, `owner`
-               * being the entity that declares it, with:
+               * What the document of an entity holds (PLAT-919): the field that names it
+               * (`labelFieldOf`) first, then in the order of the entity its fields then its
+               * relations, those of the entities it extends first (`describeEntity.ts`),
+               * each name once; `_id` is the key, not a feature. Each is
+               * `{ name, owner, multiple, mandatory, text }`, `owner` being the entity that
+               * declares it, with:
                * - `link` and `target` for a link to a document, when the document keeps it
                *   as a key (PLAT-1293 CF3): not composite, without opposite, and aiming at a
                *   document (Q13 of PLAT-1046);
@@ -1460,7 +1461,11 @@ elements:
                     }
                   }
                 }
-                return features
+                const label = this.labelFieldOf(entity)
+                return [
+                  ...features.filter((feature: any) => feature.name === label),
+                  ...features.filter((feature: any) => feature.name !== label)
+                ]
               }
           - name: identityFieldsOf
             instanceOf: Core:FunctionProperty
