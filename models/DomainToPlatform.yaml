@@ -8,7 +8,7 @@ elements:
         instanceOf: Core:Class
         icon: mui:ViewInAr
         extends:
-          - DomainToApplication:app.DomainPattern
+          - DomainToPlatform:platform.EntityPattern
         properties:
           - name: map
             instanceOf: Core:FunctionProperty
@@ -34,32 +34,57 @@ elements:
                * EntityToEntity — the modelled entity of a domain entity (R3 to R5),
                * named after it.
                *
-               * Every produced entity is a document: it extends `Platform:Doc`, whose
-               * collection and `_id` give it its screen (PLAT-718 E3). It holds a copy
-               * of the fields and relations of its ancestors (Q3), so a child extends
-               * `Platform:Doc` and not its parent. A field or a relation without a type is
+               * A produced entity is a document: it extends `Platform:Doc`, whose
+               * collection and `_id` give it its screen (PLAT-718 E3). An entity that a
+               * composition targets and no plain link does (`embeddedOf`) is not: it
+               * extends nothing, and lives in the document that composes it (R3 of
+               * PLAT-919), without the return to that document. A composed entity that a
+               * link targets too stays a document, and the server log says so (R4).
+               *
+               * An entity holds a copy of the fields and relations of its ancestors (Q3),
+               * so a child extends `Platform:Doc` and not its parent. A field or a relation without a type is
                * not produced: the domain already flags it as required.
                *
                * An entity that no composition of the domain targets is marked `root`
                * (rule 17 of PLAT-2370): `Document`, `Client` and `Commande` of the
                * example Boutique, not `LigneDeCommande`, which `Commande.lignes` composes. The
-               * relation produced from a composition is marked `owning` (`relationToRelation`):
-               * the produced model says the same tree as its domain.
+               * relation produced from a composition is composite, or marked `owning` when its
+               * target stays a document (`relationToRelation`): the produced model says the
+               * same tree as its domain.
                */
               export default function (source) {
                 const fields = this.fieldsOf(source)
                   .filter((field: any) => !!field.type)
                   .map((field: any) => map(field, fieldToField))
-                const relations = this.relationsOf(source)
-                  .filter((relation: any) => !!relation.type)
-                  .map((relation: any) => map(relation, relationToRelation))
-                const composed = this.entitiesOf((source as any)._getModel())
+                const model = (source as any)._getModel()
+                const embedded = this.embeddedOf(model).includes(source)
+                const compositions = this.entitiesOf(model)
                   .flatMap((entity: any) => entity.relations ?? [])
-                  .some((relation: any) => !!relation.composite && relation.type === source)
+                  .filter((relation: any) => !!relation.composite && relation.type === source)
+                const isReturn = (relation: any): boolean =>
+                  compositions.some(
+                    (other: any) => other.opposite === relation || relation.opposite === other
+                  )
+                const relations = this.relationsOf(source)
+                  .filter((relation: any) => !!relation.type && !(embedded && isReturn(relation)))
+                  .map((relation: any) => map(relation, relationToRelation))
+                if (!embedded && compositions.some((relation: any) => relation.entity !== source)) {
+                  const linked = this.entitiesOf(model)
+                    .flatMap((entity: any) => entity.relations ?? [])
+                    .some((relation: any) => !relation.composite && relation.type === source)
+                  log.warning(
+                    linked
+                      ? `${source._path()} : visée par un lien, reste un document`
+                      : `${source._path()} : compositions en cercle, reste un document`
+                  )
+                }
+                // `null` empties what an earlier pass wrote: a property left out keeps its
+                // value.
+                const empty: any = null
                 return new Entity({
                   name: source.name,
-                  extends: e('Platform:Doc'),
-                  ...(composed ? {} : { root: true }),
+                  extends: embedded ? empty : e('Platform:Doc'),
+                  root: compositions.length ? empty : true,
                   fields,
                   relations
                 })
@@ -115,7 +140,7 @@ elements:
         instanceOf: Core:Class
         icon: mui:Shortcut
         extends:
-          - DomainToApplication:app.DomainPattern
+          - DomainToPlatform:platform.EntityPattern
         properties:
           - name: map
             instanceOf: Core:FunctionProperty
@@ -141,10 +166,13 @@ elements:
                * - An opposite named in the domain is named again: `commandes` of
                *   `Client` names `client` of `Commande`, which the platform keeps as
                *   `clientId` (PLAT-718 E6, E7).
-               * - Never composite, a composition included (Q4): every produced entity
-               *   is a document, and a composite relation to a document is refused. A
-               *   composition is marked `owning` instead (rule 17 of PLAT-2370): its
-               *   target lives under the entity, `Commande.lignes` of the example Boutique.
+               * - A composition towards an entity kept inside its document (`embeddedOf`)
+               *   is composite: `Commande.lignes` of the example Boutique keeps its lines in
+               *   the order (R3 of PLAT-919). The platform refuses an opposite on a composite
+               *   relation, or towards one: neither side names the other.
+               * - A composition towards an entity that stays a document is marked `owning`
+               *   instead (rule 17 of PLAT-2370): a composite relation to a document is
+               *   refused, and its target still lives under the entity.
                *
                * The entity and the opposite are written as paths in the produced
                * model: two entities that point to each other as specs would overflow
@@ -153,15 +181,23 @@ elements:
               export default function (source) {
                 const at = (path: string): any => path
                 const target = source.type.name
+                // `null` empties what an earlier pass wrote: a property left out keeps its
+                // value.
+                const empty: any = null
+                const embedded = this.embeddedOf((source as any)._getModel())
+                const isKept = (relation: any): boolean =>
+                  !!relation?.composite && embedded.includes(relation.type)
                 return new EntityRelation({
                   name: source.name,
                   type: at(target),
                   ...(source.mandatory ? { mandatory: true } : {}),
                   ...(source.multiple ? { multiple: true } : {}),
-                  ...(source.composite ? { owning: true } : {}),
-                  ...(source.opposite
-                    ? { opposite: at(`${target}.${source.opposite.name}`) }
-                    : {})
+                  composite: isKept(source) ? true : empty,
+                  owning: source.composite && !isKept(source) ? true : empty,
+                  opposite:
+                    source.opposite && !isKept(source) && !isKept(source.opposite)
+                      ? at(`${target}.${source.opposite.name}`)
+                      : empty
                 })
               }
       - name: DomainToPlatformStack
@@ -196,7 +232,7 @@ elements:
                * - one modelled entity per entity of the domain (R3), those in packages
                *   included, in reading order;
                * - for each modelled entity that has a screen (`screenedOf`, M6c of
-               *   PLAT-1046), its list and its screen (`screenCompositionsOf`) and its
+               *   PLAT-1046: a document, not an entity kept inside one, R2 of PLAT-919), its list and its screen (`screenCompositionsOf`) and its
                *   publication (`publicationOf`), called with the modelled entity, its
                *   name as path and the modelled entities, where `targetOf` finds the
                *   target of a link by its name;
@@ -243,15 +279,15 @@ elements:
                 const shown = kept.filter((entity: any) =>
                   screened.some((modelled: any) => modelled.name === entity.name)
                 )
-                const screens = screened.flatMap((entity: any) => [
-                  ...this.screenCompositionsOf(entity, entity.name, entities),
-                  this.publicationOf(entity, entity.name, entities)
-                ])
                 const module = this.moduleOf(
                   application,
                   shown.map((entity: any) => entity.name),
                   shown.flatMap((entity: any) => mapAll(entity, entityToScreen))
                 )
+                const screens = screened.flatMap((entity: any) => [
+                  ...this.screenCompositionsOf(entity, entity.name, entities, module.name),
+                  this.publicationOf(entity, entity.name, entities)
+                ])
                 const named = `${application}Application`
                 const holder = kept.find((entity: any) => entity.name === named)
                 if (holder) {
@@ -312,7 +348,7 @@ elements:
                */
               export default function (source) {
                 return [
-                  this.screenOf(source.name, source.name),
+                  this.screenOf(source.name),
                   this.documentRouteOf(source.name, source.name)
                 ]
               }
@@ -321,6 +357,86 @@ elements:
         source: Domain:entities.Entity
         target: Platform:Module
         outputRelation: Platform:Module.routes
+      - name: EntityPattern
+        instanceOf: Core:Class
+        abstract: true
+        icon: mui:ViewInAr
+        extends:
+          - DomainToApplication:app.DomainPattern
+        properties:
+          - name: embeddedOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: model
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:Model
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+              type: Domain:entities.Entity
+            code: |
+              /**
+               * The entities of a domain kept inside the document that composes them
+               * (R3, R4 of PLAT-919): `LigneDeCommande`, that `Commande.lignes` composes.
+               * Every other entity is a document.
+               *
+               * An entity is kept inside when a composition of another entity targets it
+               * and no plain link does: the platform keeps a link as the key of its target,
+               * and only a document has a key. The relations are those of each entity, its
+               * ancestors' included, since `entityToEntity` copies them.
+               *
+               * - The return of a composition (`LigneDeCommande.commande`, opposite of
+               *   `Commande.lignes`) is not a link: an entity kept inside does not say
+               *   which document holds it. It becomes one when its entity is a document.
+               * - Entities that compose each other in a circle, with no document above
+               *   them, would be kept nowhere: the first one, in reading order, is a
+               *   document.
+               */
+              export default function (model) {
+                const entities: any[] = this.entitiesOf(model)
+                const relations = new Map<any, any[]>(
+                  entities.map((entity: any) => [
+                    entity,
+                    this.relationsOf(entity).filter((relation: any) => !!relation.type)
+                  ])
+                )
+                const all = entities.flatMap((entity: any) => relations.get(entity) ?? [])
+                const isReturn = (relation: any, entity: any): boolean =>
+                  all.some(
+                    (other: any) =>
+                      !!other.composite &&
+                      other.type === entity &&
+                      (other.opposite === relation || relation.opposite === other)
+                  )
+                const composed = new Set<any>()
+                const documents = new Set<any>()
+                for (const entity of entities)
+                  for (const relation of relations.get(entity) ?? []) {
+                    if (!relation.composite) {
+                      if (!isReturn(relation, entity)) documents.add(relation.type)
+                    } else if (relation.type !== entity) composed.add(relation.type)
+                  }
+                for (const entity of entities) if (!composed.has(entity)) documents.add(entity)
+
+                for (;;) {
+                  // A document keeps its links, the return of a composition included. A
+                  // set gives its new members to the loop that reads it.
+                  for (const entity of documents)
+                    for (const relation of relations.get(entity) ?? [])
+                      if (!relation.composite) documents.add(relation.type)
+                  const reached = new Set<any>(documents)
+                  for (const entity of reached)
+                    for (const relation of relations.get(entity) ?? [])
+                      if (relation.composite) reached.add(relation.type)
+                  const lost = entities.find((entity: any) => !reached.has(entity))
+                  if (!lost) return entities.filter((entity: any) => !documents.has(entity))
+                  documents.add(lost)
+                }
+              }
   - name: PatternsClassDiagram
     instanceOf: Diagram:core.Diagram
     type: Uml:ClassDiagram
@@ -375,6 +491,13 @@ elements:
         'y': -420
         width: 200
         height: 112
+      - name: PlatformEntityPattern
+        instanceOf: Diagram:core.Node
+        element: DomainToPlatform:platform.EntityPattern
+        x: 290
+        'y': -240
+        width: 200
+        height: 56
 version: latest
 depends:
   - Mapping
