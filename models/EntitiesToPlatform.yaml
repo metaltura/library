@@ -524,6 +524,9 @@ elements:
                 // The most documents a publication sends (M6b): past it, the list says
                 // it is cut short.
                 const LIMIT = 100
+                // A value computed reads no source: `null` empties the one an earlier pass
+                // wrote, when the entity had no link yet.
+                const NONE: any = null
 
                 const LIST = `${entity.name}List`
                 const SCREEN = `${entity.name}Screen`
@@ -657,6 +660,7 @@ elements:
                   name,
                   instanceOf: C(vocation),
                   property: `${owner}.${name}`,
+                  source: NONE,
                   expression: expression(compute)
                 })
                 const zone = (component: string, name: string, children: any[]): any => ({
@@ -866,6 +870,7 @@ elements:
                                     name: 'text',
                                     instanceOf: C('I18nTextValue'),
                                     property: `${TEXT}.text`,
+                                    source: NONE,
                                     expression: {
                                       name: 'expression',
                                       instanceOf: 'Platform:Expression',
@@ -1115,6 +1120,9 @@ elements:
                * routes of the same list: an entity without a screen has neither a route
                * nor a menu entry.
                *
+               * An entity that is not a document has no screen (R2 of PLAT-919): it is
+               * changed in the document that keeps it. Its name still counts as taken.
+               *
                * - `<Entity>List`, `<Entity>Screen` and `<Entity>Publication` sit beside
                *   the entities: one of them already the name of one of `entities`, or a
                *   name an entity before it took, and the entity loses its screen. Example:
@@ -1137,6 +1145,7 @@ elements:
                 const reserved = new Set<string>()
                 const kept: any[] = []
                 for (const entity of entities) {
+                  if (!this.isDocument(entity)) continue
                   const beside = ['List', 'Screen', 'Publication'].map((suffix) => `${entity.name}${suffix}`)
                   const under = ['s', '', 'Menu'].map((suffix) => `${entity.name}${suffix}`)
                   const taken =

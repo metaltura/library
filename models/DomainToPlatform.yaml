@@ -34,32 +34,57 @@ elements:
                * EntityToEntity — the modelled entity of a domain entity (R3 to R5),
                * named after it.
                *
-               * Every produced entity is a document: it extends `Platform:Doc`, whose
-               * collection and `_id` give it its screen (PLAT-718 E3). It holds a copy
-               * of the fields and relations of its ancestors (Q3), so a child extends
-               * `Platform:Doc` and not its parent. A field or a relation without a type is
+               * A produced entity is a document: it extends `Platform:Doc`, whose
+               * collection and `_id` give it its screen (PLAT-718 E3). An entity that a
+               * composition targets and no plain link does (`embeddedOf`) is not: it
+               * extends nothing, and lives in the document that composes it (R3 of
+               * PLAT-919), without the return to that document. A composed entity that a
+               * link targets too stays a document, and the server log says so (R4).
+               *
+               * An entity holds a copy of the fields and relations of its ancestors (Q3),
+               * so a child extends `Platform:Doc` and not its parent. A field or a relation without a type is
                * not produced: the domain already flags it as required.
                *
                * An entity that no composition of the domain targets is marked `root`
                * (rule 17 of PLAT-2370): `Document`, `Client` and `Commande` of the
                * example Boutique, not `LigneDeCommande`, which `Commande.lignes` composes. The
-               * relation produced from a composition is marked `owning` (`relationToRelation`):
-               * the produced model says the same tree as its domain.
+               * relation produced from a composition is composite, or marked `owning` when its
+               * target stays a document (`relationToRelation`): the produced model says the
+               * same tree as its domain.
                */
               export default function (source) {
                 const fields = this.fieldsOf(source)
                   .filter((field: any) => !!field.type)
                   .map((field: any) => map(field, fieldToField))
-                const relations = this.relationsOf(source)
-                  .filter((relation: any) => !!relation.type)
-                  .map((relation: any) => map(relation, relationToRelation))
-                const composed = this.entitiesOf((source as any)._getModel())
+                const model = (source as any)._getModel()
+                const embedded = this.embeddedOf(model).includes(source)
+                const compositions = this.entitiesOf(model)
                   .flatMap((entity: any) => entity.relations ?? [])
-                  .some((relation: any) => !!relation.composite && relation.type === source)
+                  .filter((relation: any) => !!relation.composite && relation.type === source)
+                const isReturn = (relation: any): boolean =>
+                  compositions.some(
+                    (other: any) => other.opposite === relation || relation.opposite === other
+                  )
+                const relations = this.relationsOf(source)
+                  .filter((relation: any) => !!relation.type && !(embedded && isReturn(relation)))
+                  .map((relation: any) => map(relation, relationToRelation))
+                if (!embedded && compositions.some((relation: any) => relation.entity !== source)) {
+                  const linked = this.entitiesOf(model)
+                    .flatMap((entity: any) => entity.relations ?? [])
+                    .some((relation: any) => !relation.composite && relation.type === source)
+                  log.warning(
+                    linked
+                      ? `${source._path()} : visée par un lien, reste un document`
+                      : `${source._path()} : compositions en cercle, reste un document`
+                  )
+                }
+                // `null` empties what an earlier pass wrote: a property left out keeps its
+                // value.
+                const empty: any = null
                 return new Entity({
                   name: source.name,
-                  extends: e('Platform:Doc'),
-                  ...(composed ? {} : { root: true }),
+                  extends: embedded ? empty : e('Platform:Doc'),
+                  root: compositions.length ? empty : true,
                   fields,
                   relations
                 })
@@ -141,10 +166,13 @@ elements:
                * - An opposite named in the domain is named again: `commandes` of
                *   `Client` names `client` of `Commande`, which the platform keeps as
                *   `clientId` (PLAT-718 E6, E7).
-               * - Never composite, a composition included (Q4): every produced entity
-               *   is a document, and a composite relation to a document is refused. A
-               *   composition is marked `owning` instead (rule 17 of PLAT-2370): its
-               *   target lives under the entity, `Commande.lignes` of the example Boutique.
+               * - A composition towards an entity kept inside its document (`embeddedOf`)
+               *   is composite: `Commande.lignes` of the example Boutique keeps its lines in
+               *   the order (R3 of PLAT-919). The platform refuses an opposite on a composite
+               *   relation, or towards one: neither side names the other.
+               * - A composition towards an entity that stays a document is marked `owning`
+               *   instead (rule 17 of PLAT-2370): a composite relation to a document is
+               *   refused, and its target still lives under the entity.
                *
                * The entity and the opposite are written as paths in the produced
                * model: two entities that point to each other as specs would overflow
@@ -153,15 +181,23 @@ elements:
               export default function (source) {
                 const at = (path: string): any => path
                 const target = source.type.name
+                // `null` empties what an earlier pass wrote: a property left out keeps its
+                // value.
+                const empty: any = null
+                const embedded = this.embeddedOf((source as any)._getModel())
+                const isKept = (relation: any): boolean =>
+                  !!relation?.composite && embedded.includes(relation.type)
                 return new EntityRelation({
                   name: source.name,
                   type: at(target),
                   ...(source.mandatory ? { mandatory: true } : {}),
                   ...(source.multiple ? { multiple: true } : {}),
-                  ...(source.composite ? { owning: true } : {}),
-                  ...(source.opposite
-                    ? { opposite: at(`${target}.${source.opposite.name}`) }
-                    : {})
+                  composite: isKept(source) ? true : empty,
+                  owning: source.composite && !isKept(source) ? true : empty,
+                  opposite:
+                    source.opposite && !isKept(source) && !isKept(source.opposite)
+                      ? at(`${target}.${source.opposite.name}`)
+                      : empty
                 })
               }
       - name: DomainToPlatformStack
@@ -196,7 +232,7 @@ elements:
                * - one modelled entity per entity of the domain (R3), those in packages
                *   included, in reading order;
                * - for each modelled entity that has a screen (`screenedOf`, M6c of
-               *   PLAT-1046), its list and its screen (`screenCompositionsOf`) and its
+               *   PLAT-1046: a document, not an entity kept inside one, R2 of PLAT-919), its list and its screen (`screenCompositionsOf`) and its
                *   publication (`publicationOf`), called with the modelled entity, its
                *   name as path and the modelled entities, where `targetOf` finds the
                *   target of a link by its name;
@@ -455,6 +491,13 @@ elements:
         'y': -420
         width: 200
         height: 112
+      - name: PlatformEntityPattern
+        instanceOf: Diagram:core.Node
+        element: DomainToPlatform:platform.EntityPattern
+        x: 290
+        'y': -240
+        width: 200
+        height: 56
 version: latest
 depends:
   - Mapping
