@@ -397,8 +397,8 @@ elements:
                * of `labelField.ts`: the first single text field, those of the entities
                * it extends first, in the order of `describeEntity.ts` and of the
                * generator; `_id` when it has none. A link is never a field of the
-               * entity. A text is a `Core:String`: a modelled field has no other type
-               * of text.
+               * entity, nor is one that keeps a secret (`isSecret`). A text is a
+               * `Core:String`: a modelled field has no other type of text.
                *
                * The column of a link to one document (M4) applies it to the entity
                * that `targetOf` gives: `nom` for a client of the Boutique.
@@ -414,7 +414,12 @@ elements:
                 const text = e('Core:String')
                 for (const owner of lineage)
                   for (const field of owner.fields ?? [])
-                    if (field.name !== '_id' && !field.multiple && field.type === text)
+                    if (
+                      field.name !== '_id' &&
+                      !field.multiple &&
+                      field.type === text &&
+                      !this.isSecret(field.name)
+                    )
                       return field.name
                 return '_id'
               }
@@ -447,10 +452,25 @@ elements:
               type: Platform:component.Composition
             code: |
               /**
-               * The two compositions of a document: `<Entity>List`, the page of its list
-               * (R1, R5 and R6 of PLAT-919), and `<Entity>Screen`, the page where the whole
-               * document is changed, its parts included (R7 to R25). Both mappers pass the
-               * same form (M7 of PLAT-1046):
+               * The compositions of a document, written for the two mappers (M7 of
+               * PLAT-1046). Each is an element of the root of the produced model
+               * (`into: 'elements'`), small enough to be opened and changed alone in the
+               * screen editor:
+               * - `<Entity>List`, the page of the list (R1, R5 and R6 of PLAT-919): what it
+               *   reads, around a `PlatformPages:PageListe`;
+               * - `<Entity>Screen`, the page where the whole document is changed, its parts
+               *   included (R7 to R25): what it reads and one `Form`, around a
+               *   `PlatformPages:PageDocument`;
+               * - `<Entity>Identite`, the fields that say which document it is;
+               * - `<Entity>General`, its other fields;
+               * - `<Entity><Link>`, a tab per composition of several parts
+               *   (`CommandeLignes`). `Partie` is added to a name an entity has.
+               *
+               * The last three name the entity in `formEntity`: their fields are in the
+               * draft of the form around their card. The two pages are written once, in
+               * `PlatformPages`: header, buttons, deletion, sentences of an empty list.
+               *
+               * The parameters:
                * - `entity`, the entity of the platform, whose features are read by
                *   `featuresOf`;
                * - `path`, which names it in the produced model, as for `documentRouteOf`:
@@ -461,61 +481,56 @@ elements:
                * - `module`, the name of the module that holds the two routes of the
                *   entity, beside the compositions in the produced model.
                *
-               * Both subscribe to the publication `<Entity>Publication`, that
+               * Both pages subscribe to the publication `<Entity>Publication`, that
                * `publicationOf` writes.
                *
-               * The list is a `Page` titled with the entity in a naive plural
-               * ("Commandes"), with « Nouveau » among its actions, a `Table` of the whole
-               * width, « Aucun document. » under an empty one and the sentence of a list
-               * cut short. A click on a row opens the route of its document, and
-               * « Nouveau » the same route with the key `nouveau`, for which
-               * `documentRouteOf` gives an empty document.
-               * - A column per single field and per link to one document (Q1, Q5, Q13 of
-               *   PLAT-1046). A link shows the label of its document (`labelFieldOf`),
-               *   « Document supprimé » once it is gone and nothing when it is empty (Q12),
-               *   computed in each row while PLAT-1653 is open.
+               * The list has a column per single field and per link to one document (Q1,
+               * Q5, Q13 of PLAT-1046), the dates the system writes last.
+               * - A link shows the label of its document (`labelFieldOf`), « Document
+               *   supprimé » once it is gone and nothing when it is empty (Q12), computed in
+               *   each row while PLAT-1653 is open.
+               * - The label and the mandatory columns always show; the others from a medium
+               *   screen up, the dates the system writes from a large one (`visible`).
                * - A list with nothing to show has the column of the key, `_id`,
                *   titled « Identifiant »: a `Table` wants a column (Q14).
+               * - « Nouveau » opens the route of the document with the key `nouveau`, for
+               *   which `documentRouteOf` gives an empty document. There is none when a
+               *   mandatory field is a secret: no form could fill it.
                *
-               * The page of a document is « ‹ Commandes », which opens the list, then one
-               * `Form` around a `Page`: all is changed in its draft and saved at once (R11,
-               * R12).
-               * - The title is the label of the document, or « Nouveau Commande ». The
-               *   actions are the count of changes, « Annuler » and « Enregistrer », which
-               *   saves the draft then opens the route of the document (R7 to R13).
+               * In the page of a document all is changed in one draft and saved at once
+               * (R11, R12).
                * - The identity band (`identityFieldsOf`) is on three columns (R19).
                * - « Général » holds the other fields on two columns, then each composition
-               *   of one part as a section (R20, R21). Each composition of several parts has
-               *   a tab of its own, whose `presentation` is always written: a table for a
-               *   short element (`isShort`), a list beside its form otherwise (R23, R25).
-               *   Changed by hand, it survives the next pass. The form of the element is
-               *   written for both, so that the choice can change.
-               * - Without a composition of several parts there are no tabs: the content of
-               *   « Général » is under the band (R22).
+               *   of one part as a section (R20, R21), then the dates the system writes,
+               *   under « Suivi ».
+               * - Each composition of several parts has a tab, whose `presentation` is
+               *   always written: a table for a short element (`isShort`), a list beside its
+               *   form otherwise (R23, R25). Changed by hand, it survives the next pass. The
+               *   form of the element is written for both, so that the choice can change.
+               * - Without a composition of several parts there are no tabs: « Général » is
+               *   under the band (R22).
                * - In the form of an element, its own compositions are sections under its
                *   fields (R33). An entity that composes itself stops there.
-               * - « Supprimer » is at the bottom of the page of a document already saved: R7
-               *   gives the header its three actions only.
                *
                * Before the first documents have arrived the page says « Chargement… », and
                * « Document introuvable. » when none has the key. It keeps the document it
                * was given when somebody else deletes it: the draft stays, and the server
                * refuses to save it.
                *
-               * The page and its sections take the margin of the theme and its spacing; a
-               * form is 960 px wide at most, a table has the whole width (R36).
+               * A form is 960 px wide at most, a table has the whole width (R36).
                *
-               * Each composition is an element of the root of the produced model
-               * (`into: 'elements'`), named after the entity (Q4). The routes are named by
-               * a path relative to the target of the mapping (`boutique.Commande`), as the
-               * menu of `moduleOf` names them. Every spec is literal, its class given as a
-               * path: a class of the platform is constructible in the `map` of a pattern
-               * only.
+               * The routes are named by a path relative to the target of the mapping
+               * (`boutique.Commande`), as the menu of `moduleOf` names them. Every spec is
+               * literal, its class given as a path: a class of the platform is
+               * constructible in the `map` of a pattern only.
                */
               export default function (entity, path, entities, module) {
                 const C = (name: string): any => `Platform:component.${name}`
                 const P = (name: string, pkg: string): any => `PlatformComponents:${pkg}.${name}`
-                const PAGE = P('Page', 'layout')
+                // The two pages every document shares (PLAT-919).
+                const PAGE_LIST = 'PlatformPages:PageListe'
+                const PAGE_DOCUMENT = 'PlatformPages:PageDocument'
+                const SECTION = P('Section', 'layout')
                 const COLUMN = P('Column', 'layout')
                 const ROW = P('Row', 'layout')
                 const FORM_LAYOUT = P('FormLayout', 'layout')
@@ -528,7 +543,6 @@ elements:
                 const SUBSCRIPTION = P('Subscription', 'data')
                 const FORM = P('Form', 'data')
                 const FIELD_CONTROL = P('EntityFieldControl', 'data')
-                const FORM_CHANGES = P('FormChanges', 'data')
                 const FORM_TABS = P('FormTabs', 'data')
                 const FORM_TAB = P('FormTab', 'data')
                 const SUB_FORM = P('SubForm', 'data')
@@ -565,7 +579,11 @@ elements:
                 const features: any[] = this.featuresOf(entity, entities)
                 const refOf = (feature: any): string => `${pathOf(feature.owner)}.${feature.name}`
                 // Shown in the list (Q1): a single field, a link to one document.
-                const shown = features.filter((feature: any) => !feature.multiple && !feature.part)
+                const listed = features.filter((feature: any) => !feature.multiple && !feature.part)
+                const shown = [
+                  ...listed.filter((feature: any) => !feature.technical),
+                  ...listed.filter((feature: any) => feature.technical)
+                ]
                 const links = shown.filter((feature: any) => feature.link)
 
                 // The state of the documents of an entity a link targets: the documents
@@ -743,6 +761,25 @@ elements:
                     pointing(SUBSCRIPTION, 'ready', [ready])
                   ])
 
+                // A column that always shows writes no size: the label, the mandatory ones,
+                // or the first when there is none.
+                const label = this.labelFieldOf(entity)
+                const always = shown.filter(
+                  (feature: any) => feature.name === label || (feature.mandatory && !feature.technical)
+                )
+                const visibleFrom = (feature: any): any[] =>
+                  (always.length ? always : shown.slice(0, 1)).includes(feature)
+                    ? []
+                    : [choice(TABLE_COLUMN, 'visible', feature.technical ? 'lg' : 'md')]
+                // A mandatory secret is in no form: a new document could not be saved.
+                const fieldsOf = (owner: any): any[] => [
+                  ...(owner.fields ?? []),
+                  ...([] as any[]).concat(owner.extends ?? []).flatMap(fieldsOf)
+                ]
+                const creatable = !fieldsOf(entity).some(
+                  (field: any) => field.mandatory && this.isSecret(field.name)
+                )
+
                 // `<Entity>List`: the page of the list. `pret` says the first documents
                 // have arrived: « Aucun document. » waits for it, so that a list still
                 // loading does not read as empty. The name of a column is the name
@@ -758,10 +795,30 @@ elements:
                       subscription(`${LIST}.racine.children.pret`),
                       state(many, path, true, all),
                       ...targets.map((target: any) => state(stateOf(target), pathOf(target), true, all)),
-                      placed('page', PAGE, [
-                        written(PAGE, `${this.labelOf(entity.name)}s`, 'title'),
-                        zone(PAGE, 'actions', [button('nouveau', 'Nouveau', 'New', [toDocument('nouveau')])]),
-                        zone(PAGE, 'children', [
+                      placed('page', PAGE_LIST, [
+                        written(PAGE_LIST, `${this.labelOf(entity.name)}s`, 'title'),
+                        computed(
+                          PAGE_LIST,
+                          'empty',
+                          `(scope) => scope.pret === true && (scope.${many} ?? []).length === 0`,
+                          'BooleanValue'
+                        ),
+                        // Cut short as soon as the state holds as many documents as the
+                        // publication sends.
+                        computed(
+                          PAGE_LIST,
+                          'cut',
+                          `(scope) => (scope.${many} ?? []).length >= ${LIMIT}`,
+                          'BooleanValue'
+                        ),
+                        ...(creatable
+                          ? [
+                              zone(PAGE_LIST, 'actions', [
+                                button('nouveau', 'Nouveau', 'New', [toDocument('nouveau')])
+                              ])
+                            ]
+                          : []),
+                        zone(PAGE_LIST, 'children', [
                           placed('table', TABLE, [
                             zone(
                               TABLE,
@@ -769,7 +826,8 @@ elements:
                               shown.length
                                 ? shown.map((feature: any) =>
                                     placed(columnOf(feature), TABLE_COLUMN, [
-                                      written(TABLE_COLUMN, this.labelOf(feature.name), 'title')
+                                      written(TABLE_COLUMN, this.labelOf(feature.name), 'title'),
+                                      ...visibleFrom(feature)
                                     ])
                                   )
                                 : [
@@ -788,18 +846,6 @@ elements:
                                 )
                               : read(TABLE, 'items', `${LIST}.racine.children.${many}`),
                             event(TABLE, 'onSelect', [toDocument()])
-                          ]),
-                          when('siVide', `(scope) => scope.pret === true && (scope.${many} ?? []).length === 0`, [
-                            text('vide', 'Aucun document.', 'No document.')
-                          ]),
-                          // The sentence of a list cut short, as soon as the state holds as many
-                          // documents as the publication sends.
-                          when('siCoupee', `(scope) => (scope.${many} ?? []).length >= ${LIMIT}`, [
-                            text(
-                              'coupee',
-                              'Seuls les 100 premiers documents sont affichés.',
-                              'Only the first 100 documents are shown.'
-                            )
                           ])
                         ])
                       ])
@@ -813,7 +859,7 @@ elements:
                   placed(name, FORM_LAYOUT, [
                     choice(FORM_LAYOUT, 'columns', columns),
                     // The label of a field above its frame is not cut by what scrolls.
-                    style(FORM_LAYOUT, { maxWidth: '960', ...padding({ top: 1 }) }),
+                    style(FORM_LAYOUT, padding({ top: 1 })),
                     zone(
                       FORM_LAYOUT,
                       'children',
@@ -822,23 +868,53 @@ elements:
                       )
                     )
                   ])
+                // A group of fields in a frame, titled or not.
+                const framed = (name: string, child: any, title?: string[]): any =>
+                  placed(name, SECTION, [
+                    ...(title ? [written(SECTION, title[0], 'title', title[1])] : []),
+                    style(SECTION, { maxWidth: '960' }),
+                    zone(SECTION, 'children', [child])
+                  ])
+                // A part of the page: a composition of its own, that lives in the form.
+                const parts: any[] = []
+                const partOf = (suffix: string, content: any): string => {
+                  const wanted = `${entity.name}${suffix}`
+                  const taken = [LIST, SCREEN, PUBLICATION, ...parts.map((part: any) => part.name)]
+                  const name =
+                    taken.includes(wanted) || entities.some((other: any) => other.name === wanted)
+                      ? `${wanted}Partie`
+                      : wanted
+                  parts.push({
+                    name,
+                    instanceOf: C('Composition'),
+                    into: 'elements',
+                    formEntity: path,
+                    content
+                  })
+                  return name
+                }
                 // The controls of the fields, then a section per composition, kept apart.
                 // `around` holds the entities met on the way down: one that comes back is
                 // left out.
-                // `under` spaces it from the tabs.
-                const contentOf = (list: any[], around: any[], under: any[] = []): any[] => {
+                const contentOf = (list: any[], around: any[]): any[] => {
                   const own = list.filter((feature: any) => !feature.part)
-                  const parts = list.filter(
+                  const inside = list.filter(
                     (feature: any) => feature.part && !around.includes(feature.target)
                   )
-                  if (!own.length && !parts.length) return []
+                  if (!own.length && !inside.length) return []
                   return [
                     placed('contenu', COLUMN, [
                       number(COLUMN, 'gap', 2),
-                      ...under,
                       zone(COLUMN, 'children', [
-                        ...(own.length ? [controls('champs', '2', own)] : []),
-                        ...parts.map((feature: any) => subForm(feature, around))
+                        ...(own.length
+                          ? [
+                              controls('champs', '2', [
+                                ...own.filter((feature: any) => !feature.technical),
+                                ...own.filter((feature: any) => feature.technical)
+                              ])
+                            ]
+                          : []),
+                        ...inside.map((feature: any) => subForm(feature, around))
                       ])
                     ])
                   ]
@@ -869,22 +945,64 @@ elements:
                 const general = features.filter(
                   (feature: any) => !identity.includes(feature) && !tabbed.includes(feature)
                 )
+                const own = general.filter((feature: any) => !feature.part && !feature.technical)
+                const dates = general.filter((feature: any) => feature.technical)
+                const single = general.filter(
+                  (feature: any) => feature.part && feature.target !== entity
+                )
                 // Specs are written once each: the engine gives a spec one place.
-                const underTabs = (): any => style(COLUMN, padding({ top: 1 }))
-                const generalContent = contentOf(general, [entity], tabbed.length ? [underTabs()] : [])
+                const underTabs = (): any[] =>
+                  tabbed.length ? [style(COLUMN, padding({ top: 1 }))] : []
+                const identityCard = identity.length
+                  ? [
+                      placed(
+                        'identite',
+                        partOf('Identite', framed('racine', controls('champs', '3', identity)))
+                      )
+                    ]
+                  : []
+                const generalCard =
+                  own.length || dates.length || single.length
+                    ? [
+                        placed(
+                          'general',
+                          partOf(
+                            'General',
+                            placed('racine', COLUMN, [
+                              number(COLUMN, 'gap', 2),
+                              ...underTabs(),
+                              zone(COLUMN, 'children', [
+                                ...(own.length
+                                  ? [
+                                      framed('informations', controls('champs', '2', own), [
+                                        'Informations',
+                                        'Information'
+                                      ])
+                                    ]
+                                  : []),
+                                ...single.map((feature: any) => subForm(feature, [entity])),
+                                ...(dates.length
+                                  ? [framed('suivi', controls('dates', '2', dates), ['Suivi', 'Tracking'])]
+                                  : [])
+                              ])
+                            ])
+                          )
+                        )
+                      ]
+                    : []
                 const body: any[] = [
-                  ...(identity.length ? [controls('identite', '3', identity)] : []),
+                  ...identityCard,
                   ...(tabbed.length
                     ? [
                         placed('onglets', FORM_TABS, [
                           zone(FORM_TABS, 'children', [
                             // The red dot of « Général » counts the errors of `fields` (R24).
-                            ...(generalContent.length
+                            ...(generalCard.length
                               ? [
                                   placed('general', FORM_TAB, [
                                     written(FORM_TAB, 'Général', 'label', 'General'),
                                     pointing(FORM_TAB, 'fields', general.map(refOf)),
-                                    zone(FORM_TAB, 'children', generalContent)
+                                    zone(FORM_TAB, 'children', generalCard)
                                   ])
                                 ]
                               : []),
@@ -893,23 +1011,26 @@ elements:
                                 written(FORM_TAB, this.labelOf(feature.name), 'label'),
                                 pointing(FORM_TAB, 'link', [refOf(feature)]),
                                 zone(FORM_TAB, 'children', [
-                                  placed('contenu', COLUMN, [
-                                    underTabs(),
-                                    zone(COLUMN, 'children', [subForm(feature, [entity])])
-                                  ])
+                                  placed(
+                                    'contenu',
+                                    partOf(
+                                      upper(feature.name),
+                                      placed('racine', COLUMN, [
+                                        ...underTabs(),
+                                        zone(COLUMN, 'children', [subForm(feature, [entity])])
+                                      ])
+                                    )
+                                  )
                                 ])
                               ])
                             )
                           ])
                         ])
                       ]
-                    : generalContent)
+                    : generalCard)
                 ]
 
-                // « Annuler » goes back to the list on a new document (R10): it has no
-                // version saved.
-                const saved = `(scope) => !!scope.${one}?._id`
-                const reset = (): any => ({ name: 'annuler', instanceOf: 'Platform:actions.ResetForm' })
+                const back = `‹ ${this.labelOf(entity.name)}s`
                 const form = placed('saisie', FORM, [
                   read(FORM, 'document', `${here}.${one}`),
                   {
@@ -919,48 +1040,25 @@ elements:
                     value: true
                   },
                   zone(FORM, 'children', [
-                    placed('page', PAGE, [
+                    placed('page', PAGE_DOCUMENT, [
                       computed(
-                        PAGE,
+                        PAGE_DOCUMENT,
                         'title',
-                        `(scope) => scope.${one}?._id ? String(scope.${one}.${this.labelFieldOf(entity)} ?? '') : scope.newTitle`,
+                        `(scope) => scope.${one}?._id ? String(scope.${one}.${label} ?? '') : scope.newTitle`,
                         'I18nTextValue'
                       ),
-                      zone(PAGE, 'actions', [
-                        placed('modifications', FORM_CHANGES),
-                        when(
-                          'siEnregistre',
-                          saved,
-                          [button('annuler', 'Annuler', 'Cancel', [reset()])],
-                          [button('annulerNouveau', 'Annuler', 'Cancel', [reset(), toList()])]
-                        ),
-                        placed('enregistrer', BUTTON, [
-                          written(BUTTON, 'Enregistrer', 'text', 'Save'),
-                          choice(BUTTON, 'type', 'submit'),
-                          choice(BUTTON, 'variant', 'contained')
-                        ])
+                      written(PAGE_DOCUMENT, back, 'back'),
+                      computed(PAGE_DOCUMENT, 'saved', `(scope) => !!scope.${one}?._id`, 'BooleanValue'),
+                      event(PAGE_DOCUMENT, 'onBack', [toList()]),
+                      event(PAGE_DOCUMENT, 'onDelete', [
+                        {
+                          name: 'supprimer',
+                          instanceOf: 'Platform:actions.DeleteDocument',
+                          state: `${here}.${one}`
+                        },
+                        toList()
                       ]),
-                      zone(PAGE, 'children', [
-                        ...body,
-                        when('siSupprimable', saved, [
-                          placed('zoneSupprimer', ROW, [
-                            zone(ROW, 'children', [
-                              placed('supprimer', BUTTON, [
-                                written(BUTTON, 'Supprimer', 'text', 'Delete'),
-                                choice(BUTTON, 'color', 'error'),
-                                event(BUTTON, 'onClick', [
-                                  {
-                                    name: 'supprimer',
-                                    instanceOf: 'Platform:actions.DeleteDocument',
-                                    state: `${here}.${one}`
-                                  },
-                                  toList()
-                                ])
-                              ])
-                            ])
-                          ])
-                        ])
-                      ])
+                      zone(PAGE_DOCUMENT, 'children', body)
                     ])
                   ]),
                   event(FORM, 'onSubmit', [
@@ -996,15 +1094,6 @@ elements:
                         false,
                         '(scope, docs) => docs.find((d) => d._id === scope.selected?._id) ?? scope.selected'
                       ),
-                      placed('retour', ROW, [
-                        style(ROW, padding({ top: 2, left: 1, right: 1 })),
-                        zone(ROW, 'children', [
-                          placed('versListe', BUTTON, [
-                            written(BUTTON, `‹ ${this.labelOf(entity.name)}s`),
-                            event(BUTTON, 'onClick', [toList()])
-                          ])
-                        ])
-                      ]),
                       when(
                         'siOuvert',
                         '(scope) => !!scope.selected',
@@ -1018,7 +1107,15 @@ elements:
                                 '(scope) => scope.documentsArrives === true',
                                 [text('introuvable', 'Document introuvable.', 'Document not found.')],
                                 [text('chargement', 'Chargement…', 'Loading…')]
-                              )
+                              ),
+                              placed('retour', ROW, [
+                                zone(ROW, 'children', [
+                                  placed('versListe', BUTTON, [
+                                    written(BUTTON, back),
+                                    event(BUTTON, 'onClick', [toList()])
+                                  ])
+                                ])
+                              ])
                             ])
                           ])
                         ]
@@ -1026,7 +1123,7 @@ elements:
                     ])
                   ])
                 }
-                return [list, screen] as any
+                return [list, screen, ...parts] as any
               }
           - name: publicationOf
             instanceOf: Core:FunctionProperty
@@ -1308,9 +1405,11 @@ elements:
                *   as a key (PLAT-1293 CF3): not composite, without opposite, and aiming at a
                *   document (Q13 of PLAT-1046);
                * - `part` and `target` for a composition, whose parts are kept in the
-               *   document: composite, towards an entity that is not a document.
+               *   document: composite, towards an entity that is not a document;
+               * - `technical` for a date the system writes (`isTechnical`).
                *
-               * A relation that is neither is not in the document: it is left out.
+               * A relation that is neither is not in the document: it is left out. So is a
+               * field that keeps a secret (`isSecret`): no screen shows it.
                * `entities` are the entities the Stack kept, where the name of a target is
                * found, as in `targetOf`.
                */
@@ -1329,12 +1428,14 @@ elements:
                   for (const field of owner.fields ?? []) {
                     if (!field.type || taken.has(field.name)) continue
                     taken.add(field.name)
+                    if (this.isSecret(field.name)) continue
                     features.push({
                       name: field.name,
                       owner,
                       multiple: !!field.multiple,
                       mandatory: !!field.mandatory,
-                      text: field.type === text
+                      text: field.type === text,
+                      technical: this.isTechnical(field.name)
                     })
                   }
                   for (const relation of owner.relations ?? []) {
@@ -1387,12 +1488,16 @@ elements:
                * - With less than three, the single features that follow complete it up to
                *   three.
                *
+               * The dates the system writes (`isTechnical`) are never in it.
+               *
                * A single feature is a field of one value or a link to one document. An
                * order of the Boutique has `numero`, `date` and `client`. `features` are
                * those `featuresOf` gives, and this is a choice among them.
                */
               export default function (entity, features) {
-                const single = features.filter((feature: any) => !feature.multiple && !feature.part)
+                const single = features.filter(
+                  (feature: any) => !feature.multiple && !feature.part && !feature.technical
+                )
                 const label = this.labelFieldOf(entity)
                 const identity = [
                   ...single.filter((feature: any) => feature.name === label),
@@ -1435,6 +1540,54 @@ elements:
                   features.length <= 6 &&
                   !features.some((feature: any) => feature.part || feature.multiple)
                 )
+              }
+          - name: isSecret
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether the name of a field says it keeps a secret (PLAT-919): a password,
+               * a hash, a token, a code sent once (`passwordHash`, `token`, `otp`). No
+               * screen shows it, neither the list nor the page of a document.
+               *
+               * It hides the field from the screens only: the publication still sends the
+               * whole document to the browser.
+               */
+              export default function (name) {
+                return /password|passwd|mot_?de_?passe|secret$|api_?key$|hash$|tokens?$|otp$/i.test(name)
+              }
+          - name: isTechnical
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether the name of a field says the system writes it (PLAT-919): the date a
+               * document was created, changed or deleted (`createdAt`, `dateDeCreation`).
+               * The page groups them at its end, under « Suivi », and they are the first
+               * columns a narrow list drops.
+               */
+              export default function (name) {
+                return /^((created|updated|modified|deleted)_?(at|on|date)|date_?(de_?)?(creation|modification|suppression)|(cree|modifie|supprime)_?le)$/i.test(name)
               }
       - name: EntitiesToPlatformStack
         instanceOf: Core:Class
