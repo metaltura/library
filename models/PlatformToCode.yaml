@@ -268,6 +268,11 @@ elements:
                 const data = SCHEMA_NAMES.filter((n) => new RegExp(`\\b${n}\\b`).test(text)).sort()
                 const own = usedIn(text, compositions)
                 const hooks = REACT_HOOKS.filter((hook) => new RegExp(`\\b${hook}\\b`).test(text))
+                // A zone of a composition is a prop of type `ReactNode` (PLAT-2660).
+                const node = /\bReactNode\b/.test(text)
+                const react = hooks.length
+                  ? [`import { ${[...hooks, ...(node ? ['type ReactNode'] : [])].join(', ')} } from 'react'`]
+                  : node ? ["import type { ReactNode } from 'react'"] : []
                 const values = VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))
                 // A schema named as code: not in a key of a text, nor in a text.
                 const schemas = entities.filter((name) => new RegExp(`(?<![\\w.:'"$])${name}(?![\\w'"])`).test(text)).sort()
@@ -278,7 +283,7 @@ elements:
                 return [
                   ...(named.length ? [coreImport] : []),
                   ...(data.length ? [`import { ${data.join(', ')} } from '@kogitec/schema/client'`] : []),
-                  ...(hooks.length ? [`import { ${hooks.join(', ')} } from 'react'`] : []),
+                  ...react,
                   ...(schemas.length ? [`import { ${schemas.join(', ')} } from '../common/entities'`] : []),
                   ...(values.length ? [`import { ${values.join(', ')} } from './values'`] : []),
                   ...own.map((name) => `import { ${name} } from './${name}'`)
@@ -598,6 +603,8 @@ elements:
                 if (/\bservices\)/.test(content)) hooks.push('const services = useDocServices()')
                 // Each subscription (G2): its publication by name, its documents read
                 // leniently. Its parameters are not written (hors périmètre).
+                const readyStates = new Set<any>()
+                const arrivals: string[] = []
                 for (const subscription of tree.filter(isSubscription)) {
                   const publication = publicationOfSubscription(subscription)
                   if (!publication) {
@@ -606,7 +613,19 @@ elements:
                   }
                   if (asList(valueNamed(subscription, 'parameters')?.children).length || asList(subscription.values).some((v: any) => v.instanceOf?.name === 'ParameterValue'))
                     log.warning(`${subscription._path()}: the values of its parameters are not written`)
-                  hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
+                  // The state its `ready` names (PLAT-2660): true once its first documents
+                  // have arrived, and it stays so, as `WebSubscription` of the platform.
+                  const ready = elementsOf(valueNamed(subscription, 'ready'))[0]
+                  if (ready && !states.includes(ready))
+                    log.warning(`${subscription._path()}: the state its ready names is out of reach, not written`)
+                  if (!states.includes(ready)) {
+                    hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
+                    continue
+                  }
+                  const status = `${camel(ready.name)}Status`
+                  readyStates.add(ready)
+                  hooks.push(`const { status: ${status} } = useDocSubscriptionResult(${camel(publication.name)})`)
+                  arrivals.push('useEffect(() => {', `  if (${status} === 'ready') set${pascal(ready.name)}(true)`, `}, [${status}])`)
                 }
                 const memories: string[] = []
                 for (const state of states) {
@@ -647,10 +666,12 @@ elements:
                     const read = isState(source) || source._getComposer?.() === root?._getComposer?.() ? camel(source.name) : undefined
                     if (!read) log.warning(`${state._path()}: the state reads ${source._path?.() ?? '(none)'}, out of reach`)
                     hooks.push(`const ${name}: ${type} | undefined = ${read ?? 'undefined'}`)
-                  } else hooks.push(`const [${name}, ${setter}] = useState<${type}>()`)
+                  } else if (readyStates.has(state)) hooks.push(`const [${name}, ${setter}] = useState(false)`)
+                  else hooks.push(`const [${name}, ${setter}] = useState<${type}>()`)
                   if (cleared.has(state)) hooks.push(`const [${name}Cleared, ${setter}Cleared] = useState(0)`)
                   before.push(name)
                 }
+                hooks.push(...arrivals)
                 if (/\(scope\)/.test(content)) hooks.push(`const scope: ${scopeName} = { ${before.join(', ')} }`)
                 return { types, constants, hooks }
               }
@@ -896,7 +917,8 @@ elements:
               /**
                * The type of a prop of a composition, after the vocation of its property:
                * the documents of an entity (`Client`, `Client[]`) and an event, a
-               * function that receives its value (G1 of PLAT-1046).
+               * function that receives its value (G1 of PLAT-1046); a zone, what the one
+               * who places the composition puts in it (PLAT-2660).
                */
               function propTypeOf(pattern: any, property: any): string {
                 const vocation = property.instanceOf?.name
@@ -905,6 +927,7 @@ elements:
                 if (vocation === 'DocumentsProperty') return `${entityOf(property.entity)}${property.multiple ? '[]' : ''}`
                 if (vocation === 'EventProperty') return `(value?: ${entityOf(property.valueType)}) => unknown`
                 if (vocation === 'I18nTextProperty') return 'TranslationText'
+                if (vocation === 'ZoneProperty') return 'ReactNode'
                 if (isEntityProperty(property)) return `Schema<${shapeOf(property)}>`
                 if (vocation === 'NumberProperty') return 'number'
                 if (vocation === 'BooleanProperty') return 'boolean'
@@ -917,14 +940,14 @@ elements:
               /**
                * The lines of `src/client/<Composition>.tsx` (G1 of PLAT-1046): a
                * component with a prop per property of the composition — the documents of
-               * an entity and an event optional —, which holds its states, computes its
+               * an entity, an event and a zone optional —, which holds its states, computes its
                * values (`heldOf`) and draws its content.
                */
               function compositionOf(pattern: any, composition: any, namespace:
               string, compositions: any[], entities: string[]): string[] {
                 const name = pattern.pascalOf(composition.name)
                 const properties: any[] = composition.properties ?? []
-                const optional = (p: any): boolean => ['DocumentsProperty', 'EventProperty'].includes(p.instanceOf?.name)
+                const optional = (p: any): boolean => ['DocumentsProperty', 'EventProperty', 'ZoneProperty'].includes(p.instanceOf?.name)
                 const props = properties.map((p: any) => `${pattern.camelOf(p.name)}${optional(p) ? '?' : ''}: ${propTypeOf(pattern, p)}`)
                 // One type parameter per entity: the component takes any schema, as
                 // `SchemaForm` does.
@@ -1777,10 +1800,11 @@ elements:
                 '// What the components share to show the values of the model as the platform does.',
                 '// Generated from the model: change the model, not this file.',
                 "import { CoreIcon, useDialog, useLang, useToast } from '@kogitec/core/client'",
-                "import { WebModelUtil } from '@kogitec/core/common'",
+                "import { type TranslationText, WebModelUtil } from '@kogitec/core/common'",
                 "import { confirmDocDelete, useDocContext, useDocs } from '@kogitec/schema/client'",
                 "import { ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
                 "import { type ReactNode, useMemo } from 'react'",
+                "import { resources } from '../common/i18n'",
                 '',
                 'type Language = ReturnType<typeof useLang>',
                 '',
@@ -1790,8 +1814,23 @@ elements:
                 'export const holds = (value: unknown): boolean =>',
                 "  typeof value === 'boolean' ? value : !WebModelUtil.isEmptyValue(value)",
                 '',
-                '/** A value as a translated text: the same text in both languages, nothing for an absent value. */',
-                'export const asText = (value: unknown): { fr: string; en: string } => {',
+                '/** Whether a text is the key of a text of the application: `boutique:…`, among those of `i18n.ts`. */',
+                'const isTextKey = (text: string): boolean => {',
+                "  const [namespace, ...path] = text.split(':')",
+                '  const texts: Record<string, unknown> = resources.fr',
+                '  let node = texts[namespace]',
+                "  for (const name of path.join(':').split('.'))",
+                "    node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[name] : undefined",
+                "  return typeof node === 'string'",
+                '}',
+                '',
+                '/**',
+                ' * A value as a translated text: the same text in both languages, nothing for an',
+                ' * absent value. A key of the texts of the application stays the key, which is',
+                ' * translated; any other text that holds a colon is shown as it is.',
+                ' */',
+                'export const asText = (value: unknown): TranslationText => {',
+                "  if (typeof value === 'string' && isTextKey(value)) return value",
                 "  const text = value === undefined || value === null ? '' : String(value)",
                 '  return { fr: text, en: text }',
                 '}',
@@ -2447,7 +2486,8 @@ elements:
                *   a state, a prop of the composition, a field of the document a state
                *   holds — or as the call of the constant its expression became, with
                *   `scope`; a translated text read or computed is the same text in both
-               *   languages (`asText`);
+               *   languages (`asText`), but a translated text of the composition, which is
+               *   one already, passes as it is (PLAT-2660);
                * - an event as a function that plays its actions in order and stops when
                *   one gives `false`, as `runActions`: « choisir » (`SetState`), « vider »
                *   (`ClearState`), « lever un événement » (`RaiseEvent`), « enregistrer »
@@ -2465,7 +2505,10 @@ elements:
                * - a `Table` that shows a list (`items`) as the `Table` of the platform,
                *   each cell written as the platform writes it (`formatCell`);
                * - a card of a composition (PLAT-950) as the component the project
-               *   writes for the composition, with the values of the card.
+               *   writes for the composition, with the values of the card: its zone
+               *   `children` as the children of the tag, another one as a prop;
+               * - the content of a zone (`logic.ZoneContent`, PLAT-2660) as the prop of the
+               *   zone it names, in the composition that declares it.
                * The names it gives — a state and its setter, the constant of an
                * expression — are the ones `compositionOf` and `pageOf` declare. An
                * element the pattern cannot write gives an empty text, and the server
@@ -2602,6 +2645,13 @@ elements:
                   if (value?.source) return sourceText(value.source) ?? 'undefined'
                   return undefined
                 }
+                // A translated text read or computed: one of the composition is a translated
+                // text already, any other value becomes one.
+                const textRead = (value: any, read: string): string => {
+                  const source = value.expression ? undefined : value.source
+                  const own = !!source && source._getComposer?.() === holder && source.instanceOf?.name === 'I18nTextProperty'
+                  return own ? read : `asText(${read})`
+                }
                 // The states « vider » empties: a form that reads one is keyed by the
                 // times it was emptied (`<state>Cleared`, which `heldOf` declares).
                 const cleared: any[] = holder
@@ -2673,6 +2723,7 @@ elements:
                 // A card of a composition: the component written for the composition.
                 if (isA(component, 'Platform:component.Composition')) {
                   const attrs: string[] = []
+                  let inside: string[] = []
                   for (const property of asList(component.properties)) {
                     const value = valueOf(property.name)
                     if (!value) continue
@@ -2683,9 +2734,17 @@ elements:
                       if (handler) attrs.push(`${name}=${handler}`)
                       continue
                     }
+                    if (vocation === 'ZoneProperty') {
+                      if (name === 'children') inside = childrenOf(asList(value.children), indent + 2)
+                      else {
+                        const slot = childrenOf(asList(value.children), indent + 4)
+                        if (slot.length) attrs.push(`${name}={\n${pad}  <>\n${slot.join('\n')}\n${pad}  </>\n${pad}}`)
+                      }
+                      continue
+                    }
                     const read = readOf(value)
                     if (read) {
-                      attrs.push(`${name}={${read}}`)
+                      attrs.push(`${name}={${vocation === 'I18nTextProperty' ? textRead(value, read) : read}}`)
                       continue
                     }
                     const written = value.value
@@ -2701,7 +2760,7 @@ elements:
                     else if (typeof written === 'boolean') attrs.push(written ? name : `${name}={false}`)
                     else log.warning(`${el._path()}: the value of ${property.name} is not written`)
                   }
-                  return tag(this.pascalOf(component.name), attrs, [])
+                  return tag(this.pascalOf(component.name), attrs, inside)
                 }
 
                 const inCatalogue = component._getModel?.()?.name === 'PlatformComponents'
@@ -2757,6 +2816,16 @@ elements:
                   return tag('Column', [`style=${style}`], [tag('DocFieldControl', [`name='${key}'`], [], `${pad}  `)])
                 }
 
+                // The content of a zone (PLAT-2660): the prop of the composition that holds it.
+                if (inCatalogue && pkg === 'logic' && component.name === 'ZoneContent') {
+                  const zone = elementsOf(valueOf('zone'))[0]
+                  if (!zone || zone.instanceOf?.name !== 'ZoneProperty' || zone._getComposer?.() !== holder) {
+                    log.warning(`${el._path()}: the zone it names is not one of the composition that holds it, skipped`)
+                    return ''
+                  }
+                  return `${pad}{${camel(zone.name)}}`
+                }
+
                 // A condition: its children when it holds, else its zone `else`
                 // (conditionHolds: a value that is not a boolean holds when it is not empty).
                 if (inCatalogue && pkg === 'logic' && component.name === 'If') {
@@ -2791,7 +2860,9 @@ elements:
                     `columns={[\n${columns
                       .map((column: any) => {
                         const title = textOf(asList(column.values).find((v: any) => v.property?.name === 'title')?.value)
-                        return `${pad}  { name: '${column.name}', ${title ? `title: ${title}, ` : ''}render: (row) => formatCell(${cell(column.name)}, language) }`
+                        // The width of the screen the column shows from (R5 of PLAT-919).
+                        const visible = asList(column.values).find((v: any) => v.property?.name === 'visible')?.value
+                        return `${pad}  { name: '${column.name}', ${title ? `title: ${title}, ` : ''}${visible ? `visible: '${visible}', ` : ''}render: (row) => formatCell(${cell(column.name)}, language) }`
                       })
                       .join(',\n')}\n${pad}]}`,
                     `rows={${rows} ?? []}`,
@@ -2827,7 +2898,7 @@ elements:
                   }
                   const read = readOf(value)
                   if (read) {
-                    attrs.push(vocation === 'I18nTextProperty' ? `${prop}={asText(${read})}` : `${prop}={${read}}`)
+                    attrs.push(`${prop}={${vocation === 'I18nTextProperty' ? textRead(value, read) : read}}`)
                     continue
                   }
                   const written = value.value
