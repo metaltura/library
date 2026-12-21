@@ -185,7 +185,9 @@ Les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités
   Un module de la nouvelle forme, avec des routes et un menu (PLAT-1322), suit le contrat des routes de `@kogitec/core` (PLAT-1156, PLAT-1324) :
 
   - chaque route est une constante exportée par `defineRoute` : son nom, son titre traduit, ses paramètres typés (`'string'`, `'number'`, ou `{ type, optional: true }`) et sa page. Une route enfant se déclare sous sa parente. Aucune adresse n'est écrite, sauf le `path` qu'une personne a écrit sur une route dessinée à la main ;
+  - les routes d'une application vivent toutes dans `src/client/routes.ts`, et chaque page dans son fichier (`src/client/pages/<Route>Page.tsx`), chargé au moment où la route s'ouvre. Un écran peut donc importer la route qu'il ouvre sans que les fichiers s'importent en boucle (PLAT-2661) ;
   - la page d'une route est une composante `<Route>Page` qui reçoit les paramètres de sa route et de ses parentes, et ses expressions les lisent par leur nom ;
+  - l'action `Navigate` ouvre sa route par `useNavigateTo` : une clé écrite, une clé lue dans une valeur, ou celle du document que donne l'événement (la ligne cliquée, le document enregistré). Sans une clé obligatoire, le clic n'ouvre rien. Une action vers une route qui n'est pas dans l'application n'est pas écrite, et le journal du serveur le dit (PLAT-2661) ;
   - le module est écrit par `defineModule`, et chaque entrée du menu par `menuItem`, avec son titre, son icône et ses arguments. Une entrée vers une route à paramètre obligatoire sans ses arguments ne compile pas ;
   - un état calculé qu'une action écrit aussi garde la valeur de l'action jusqu'à ce que le calcul rende un autre contenu, comme dans Metaltura ;
   - quand le modèle porte une application (`Platform:Application`), `src/client/main.tsx` prend son titre, son logo, ses modules dans son ordre et sa route d'accueil.
