@@ -1634,12 +1634,11 @@ elements:
                */
               function packageOf(name: string, extra?: [string, string][]):
               string[] {
-                // `themes` and `defaultTheme` of `Application` come with workbench 0.1.7
-                // (PLAT-1600), which asks core 3, schema 1.9, security 1.6 and socket 1.5:
-                // an application with a theme asks for the five together (PLAT-1601).
-                const platform = extra
-                  ? ['^3.0.0', '^1.9.0', '^1.6.0', '^1.5.0', '^0.1.7']
-                  : ['^2.0.0', '^1.8.0', '^1.5.4', '^1.4.4', '^0.1.6']
+                // The five of the same release, which ask one another: `^1.8.0` of schema
+                // installs 1.9.0, which asks core 3. Beside core 2 it would install a second
+                // core, and the server would serve neither the sign-in nor the documents
+                // (PLAT-2660).
+                const platform = ['^3.0.0', '^1.9.0', '^1.6.0', '^1.5.0', '^0.1.7']
                 const base: [string, string][] = [
                   ['@kogitec/core', platform[0]],
                   ['@kogitec/schema', platform[1]],
