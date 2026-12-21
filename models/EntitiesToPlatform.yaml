@@ -54,10 +54,6 @@ elements:
                 instanceOf: Core:InputFeature
                 mandatory: true
                 type: Core:String
-              - name: entity
-                instanceOf: Core:InputFeature
-                mandatory: true
-                type: Core:String
             output:
               name: output
               instanceOf: Core:OutputFeature
@@ -65,20 +61,91 @@ elements:
               type: Platform:Route
             code: |
               /**
-               * The route of the list of an entity (R2 of PLAT-1324; M6 of PLAT-1046): a
+               * The route of the list of an entity (R2 of PLAT-1324; R1 and R5 of PLAT-919): a
                * route of the module named after the entity in a naive plural (`Clients`
                * for `Client`) and titled with it put into words ("Clients"). No address
                * is written: the platform makes it from the name, `/boutique/clients`,
                * its words parted by dashes (R3, rule 2 of PLAT-1156).
                *
-               * Its page is a `Page` of the catalogue, as the page of a module of
-               * `EssaiClients` (PLAT-1009): its title — the entity put into words in a
-               * naive plural ("Clients") —, then the state `selected`, the document
-               * chosen, and a card of `<Entity>Screen`, the screen that
-               * `screenCompositionsOf` writes, which reads the state and writes it when
-               * the screen changes it. No margin between the page and the screen
-               * (M3b, Q11). `documentRouteOf` gives the route of a document the same
-               * page, its state computed from the key.
+               * Its page is a card of `<Entity>List`, the page of the list that
+               * `screenCompositionsOf` writes: it holds its title, its button and its
+               * documents, and opens the route of a document itself. The composition is
+               * named by its name, beside the module in the produced model (PLAT-350).
+               *
+               * Every spec is literal, its class given as a path: a class of the
+               * platform is constructible in the `map` of a pattern only.
+               */
+              export default function (name) {
+                const label = `${this.labelOf(name)}s`
+                return {
+                  name: `${name}s`,
+                  instanceOf: 'Platform:Route',
+                  title: { name: 'title', instanceOf: 'Platform:I18nString', en: label, fr: label },
+                  page: {
+                    name: 'liste',
+                    into: 'page',
+                    instanceOf: 'Platform:component.ComponentInstance',
+                    component: `${name}List`
+                  }
+                } as any
+              }
+          - name: documentRouteOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: parents
+                instanceOf: Core:InputFeature
+                multiple: true
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Platform:Route
+            code: |
+              /**
+               * The route of a document of an entity (R4 to R6 of PLAT-1324; R1 and R6 of
+               * PLAT-919): a route of the module named after the entity (`Commande`),
+               * titled with its name put into words ("Commande"), with one mandatory text
+               * parameter, `paramOf` (`commande`, `ligneDeCommande`). Its address is
+               * `/boutique/commande/<key>`.
+               *
+               * Its page is the state `selected`, the document of the address, and a card
+               * of `<Entity>Screen`, the page that `screenCompositionsOf` writes, which
+               * reads the state and writes it when a document is saved. The route gives it
+               * the title of a new document, « Nouveau Commande » (R7 of PLAT-919): an
+               * expression reads a text in the language of the screen, and writes none in
+               * two languages.
+               *
+               * The value of `selected` is computed from the key:
+               * - the key `nouveau`, the one « Nouveau » of the list opens: an empty
+               *   document, without `_id`, that « Enregistrer » creates;
+               * - any other key: the document of the entity whose `_id` reads as the key,
+               *   or none when no document has it. The key and `_id` are compared as
+               *   texts: the key of a PostgreSQL table is a number. A document that
+               *   arrives after the opening is chosen when it arrives, and one that leaves
+               *   the memory stays chosen: deleted by somebody else, it does not take away
+               *   the draft of the form (PLAT-919). So does one just created, whether or not
+               *   the memory has it yet.
+               *
+               * A document that lives under others (R39, R44 of PLAT-919) has one more
+               * mandatory text parameter per parent, the highest first, before its own:
+               * `/match2ride/user-settings/<user>/<settings>`. `parents` is its chain
+               * (`holdersOf`), empty or absent for a document that lives alone.
+               * - The empty document of the key `nouveau` keeps the key of its parent
+               *   (`userId`), read in the address.
+               * - Any other document is chosen only when it keeps the key of the parent of
+               *   the address, the one already chosen included: the memory may hold it under
+               *   another parent.
+               * - The card receives the key of each parent, which the content of a
+               *   composition does not read in the address.
                *
                * The entity is a path (PLAT-350): relative to the produced model for a
                * domain, full for an entity drawn in another model. The card names the
@@ -88,18 +155,24 @@ elements:
                * Every spec is literal, its class given as a path: a class of the
                * platform is constructible in the `map` of a pattern only.
                */
-              export default function (name, entity) {
+              export default function (name, entity, parents) {
                 const C = (component: string): any => `Platform:component.${component}`
-                const PAGE = 'PlatformComponents:layout.Page'
+                const COLUMN = 'PlatformComponents:layout.Column'
                 const STATE = 'PlatformComponents:data.State'
                 const SCREEN = `${name}Screen`
-                const label = `${this.labelOf(name)}s`
-                const text = (value: string) => ({
-                  name: 'title',
-                  instanceOf: 'Platform:I18nString',
-                  en: value,
-                  fr: value
-                })
+                const param = this.paramOf(name)
+                const label = this.labelOf(name)
+                const title = { name: 'title', instanceOf: 'Platform:I18nString', en: label, fr: label }
+                const chain: any[] = parents ?? []
+                const params = [...chain.map((holder: any) => this.paramOf(holder.parent.name)), param].map(
+                  (key: string) => ({ name: key, instanceOf: 'Platform:RouteParam', type: 'Core:String' })
+                )
+                const holder = chain[chain.length - 1]
+                const link = holder ? `${holder.link.name}Id` : ''
+                const held = holder ? `scope.${this.paramOf(holder.parent.name)}` : ''
+                const under = (doc: string): string =>
+                  holder ? ` && String(${doc}.${link}) === String(${held})` : ''
+                const empty = holder ? `{ ${link}: ${held} }` : '{}'
                 const selected = {
                   name: 'selected',
                   instanceOf: C('ComponentInstance'),
@@ -110,39 +183,34 @@ elements:
                       instanceOf: C('ElementValue'),
                       property: `${STATE}.type`,
                       value: [entity]
+                    },
+                    {
+                      name: 'value',
+                      instanceOf: C('DocumentsValue'),
+                      property: `${STATE}.value`,
+                      expression: {
+                        name: 'calcul',
+                        instanceOf: 'Platform:Expression',
+                        compute: `export default (scope, docs) => scope.${param} === 'nouveau' ? (${empty} as (typeof docs)[number]) : docs.find((doc) => String(doc._id) === String(scope.${param})${under('doc')}) ?? (String(scope.selected?._id) === String(scope.${param})${under('scope.selected?')} ? scope.selected : undefined)\n`
+                      }
                     }
                   ]
                 }
                 return {
-                  name: `${name}s`,
+                  name,
                   instanceOf: 'Platform:Route',
-                  title: text(label),
+                  title,
+                  params,
                   page: {
                     name: 'entityScreen',
                     into: 'page',
                     instanceOf: C('ComponentInstance'),
-                    component: PAGE,
+                    component: COLUMN,
                     values: [
-                      {
-                        name: 'title',
-                        instanceOf: C('I18nTextValue'),
-                        property: `${PAGE}.title`,
-                        value: text(label)
-                      },
-                      {
-                        name: 'style',
-                        instanceOf: C('StyleValue'),
-                        property: `${PAGE}.style`,
-                        value: {
-                          name: 'value',
-                          instanceOf: 'Platform:Style',
-                          padding: { name: 'padding', instanceOf: 'Platform:Sides', all: 0 }
-                        }
-                      },
                       {
                         name: 'children',
                         instanceOf: C('ZoneValue'),
-                        property: `${PAGE}.children`,
+                        property: `${COLUMN}.children`,
                         children: [
                           selected,
                           {
@@ -155,6 +223,23 @@ elements:
                                 instanceOf: C('DocumentsValue'),
                                 property: `${SCREEN}.selected`,
                                 source: selected
+                              },
+                              ...chain.map((up: any, index: number) => ({
+                                name: `${params[index].name}Key`,
+                                instanceOf: C('TextValue'),
+                                property: `${SCREEN}.${params[index].name}Key`,
+                                source: params[index]
+                              })),
+                              {
+                                name: 'newTitle',
+                                instanceOf: C('I18nTextValue'),
+                                property: `${SCREEN}.newTitle`,
+                                value: {
+                                  name: 'value',
+                                  instanceOf: 'Platform:I18nString',
+                                  fr: `Nouveau ${label}`,
+                                  en: `New ${label}`
+                                }
                               },
                               {
                                 name: 'onChange',
@@ -174,69 +259,6 @@ elements:
                       }
                     ]
                   }
-                } as any
-              }
-          - name: documentRouteOf
-            instanceOf: Core:FunctionProperty
-            mandatory: true
-            input:
-              - name: name
-                instanceOf: Core:InputFeature
-                mandatory: true
-                type: Core:String
-              - name: entity
-                instanceOf: Core:InputFeature
-                mandatory: true
-                type: Core:String
-            output:
-              name: output
-              instanceOf: Core:OutputFeature
-              mandatory: true
-              type: Platform:Route
-            code: |
-              /**
-               * The route of a document of an entity (R4 to R6 of PLAT-1324): a route
-               * of the module named after the entity (`Commande`), titled with its name
-               * put into words ("Commande"), with one mandatory text parameter named
-               * after the entity with a lower-case head (`commande`, `ligneDeCommande`).
-               * Its address is `/boutique/commande/<key>`.
-               *
-               * Its page is the page of the list (`screenOf`), but for the state
-               * `selected`: its value is computed from the key, the document of the
-               * entity whose `_id` reads as the key, or none when no document has it
-               * (R6). The key and `_id` are compared as texts: the key of a PostgreSQL
-               * table is a number. A click in the list writes the state, which keeps the
-               * value of the action until the key changes (PLAT-1008 L4): the address
-               * does not follow the click (Q1). A document that arrives after the
-               * opening is chosen when it arrives.
-               */
-              export default function (name, entity) {
-                const param = `${name.charAt(0).toLowerCase()}${name.slice(1)}`
-                const route: any = this.screenOf(name, entity)
-                const label = this.labelOf(name)
-                const zone = route.page.values.find((value: any) => value.name === 'children')
-                const selected = zone.children.find((child: any) => child.name === 'selected')
-                selected.values.push({
-                  name: 'value',
-                  instanceOf: 'Platform:component.DocumentsValue',
-                  property: 'PlatformComponents:data.State.value',
-                  expression: {
-                    name: 'calcul',
-                    instanceOf: 'Platform:Expression',
-                    compute: `export default (scope, docs) => docs.find((doc) => String(doc._id) === String(scope.${param}))\n`
-                  }
-                })
-                return {
-                  ...route,
-                  name,
-                  title: { name: 'title', instanceOf: 'Platform:I18nString', en: label, fr: label },
-                  params: [
-                    {
-                      name: param,
-                      instanceOf: 'Platform:RouteParam',
-                      type: 'Core:String'
-                    }
-                  ]
                 } as any
               }
           - name: moduleOf
@@ -267,11 +289,14 @@ elements:
                * The module of an application (R1, R7 of PLAT-1324; E2, E4 of PLAT-720),
                * named after it in lower case and titled with its name put into words,
                * in the form PLAT-1322 gave the module:
-               * - `routes`: the routes of each entity, the list then the document, in
-               *   the order of `names` (`screenOf`, `documentRouteOf`);
+               * - `routes`: the routes of each entity, the list then the document
+               *   (`screenOf`, `documentRouteOf`); the route of the document alone for one
+               *   that lives under another (R39 of PLAT-919);
                * - `menu`: one entry per name, in the same order, titled with the entity
                *   put into words ("Ligne de commande"), without an icon, that opens the
-               *   route of its list. The route of a document has no entry.
+               *   route of its list. The route of a document has no entry. `names` are the
+               *   documents that live alone (R38 of PLAT-919): one that lives under another
+               *   (`holderOf`) is opened from the page of its parent.
                * No buttons and no single route.
                *
                * An entry is named `<Entity>Menu`, never after the entity: the engine
@@ -406,8 +431,8 @@ elements:
                * of `labelField.ts`: the first single text field, those of the entities
                * it extends first, in the order of `describeEntity.ts` and of the
                * generator; `_id` when it has none. A link is never a field of the
-               * entity. A text is a `Core:String`: a modelled field has no other type
-               * of text.
+               * entity, nor is one that keeps a secret (`isSecret`). A text is a
+               * `Core:String`: a modelled field has no other type of text.
                *
                * The column of a link to one document (M4) applies it to the entity
                * that `targetOf` gives: `nom` for a client of the Boutique.
@@ -423,7 +448,12 @@ elements:
                 const text = e('Core:String')
                 for (const owner of lineage)
                   for (const field of owner.fields ?? [])
-                    if (field.name !== '_id' && !field.multiple && field.type === text)
+                    if (
+                      field.name !== '_id' &&
+                      !field.multiple &&
+                      field.type === text &&
+                      !this.isSecret(field.name)
+                    )
                       return field.name
                 return '_id'
               }
@@ -444,71 +474,129 @@ elements:
                 mandatory: true
                 multiple: true
                 type: Platform:Entity
+              - name: module
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: parents
+                instanceOf: Core:InputFeature
+                multiple: true
+              - name: held
+                instanceOf: Core:InputFeature
+                multiple: true
             output:
               name: output
               instanceOf: Core:OutputFeature
               mandatory: true
               multiple: true
               type: Platform:component.Composition
-            code: |
+            code: >
               /**
-               * The two compositions of the screen of a document (M1 to M5, M3b, Q1, Q4,
-               * Q5 and Q11 of PLAT-1046), after the pattern of `EssaiClients`
-               * (PLAT-1009): `<Entity>List`, the list alone, and `<Entity>Screen`, the
-               * whole screen. Both mappers pass the same form (M7):
-               * - `entity`, the entity of the platform, whose fields and links are read,
-               *   those of the entities it extends first (`describeEntity.ts`);
-               * - `path`, which names it in the produced model, as for `screenOf`: its
-               *   name for a domain (relative, PLAT-350), its full path for an entity
+               * The compositions of a document, written for the two mappers (M7 of
+               * PLAT-1046). Each is an element of the root of the produced model
+               * (`into: 'elements'`), small enough to be opened and changed alone in the
+               * screen editor:
+               * - `<Entity>List`, the page of the list (R1, R5 and R6 of PLAT-919): what it
+               *   reads, around a `PlatformPages:PageListe`;
+               * - `<Entity>Screen`, the page where the whole document is changed, its parts
+               *   included (R7 to R25): what it reads and one `Form`, around a
+               *   `PlatformPages:PageDocument`;
+               * - `<Entity>Identite`, the fields that say which document it is;
+               * - `<Entity>General`, its other fields;
+               * - `<Entity><Link>`, a tab per composition of several parts
+               *   (`CommandeLignes`). `Partie` is added to a name an entity has;
+               * - `<Entity><Relation>`, a tab per relation towards several documents that live
+               *   under it (`M2rUserSubscriptions`).
+               *
+               * `Identite`, `General` and `<Entity><Link>` name the entity in `formEntity`: their fields are in the
+               * draft of the form around their card. The two pages are written once, in
+               * `PlatformPages`: header, buttons, deletion, sentences of an empty list.
+               *
+               * The parameters:
+               * - `entity`, the entity of the platform, whose features are read by
+               *   `featuresOf`;
+               * - `path`, which names it in the produced model, as for `documentRouteOf`:
+               *   its name for a domain (relative, PLAT-350), its full path for an entity
                *   drawn in another model (`Bibliotheque:Livre`);
                * - `entities`, the entities the Stack kept, where `targetOf` finds the
-               *   document at the end of a link.
+               *   document at the end of a link;
+               * - `module`, the name of the module that holds the two routes of the
+               *   entity, beside the compositions in the produced model;
+               * - `parents`, the chain of the documents it lives under (`holdersOf`), the
+               *   highest first, empty or absent for a document that lives alone;
+               * - `held`, the documents that live right under it (`holdersOf`), empty or absent
+               *   when there are none.
                *
-               * What the screen does is the pattern's: the subscription to the
-               * publication `<Entity>Publication`, that `publicationOf` writes; the
-               * state of the documents, one state per entity a link targets, then the
-               * state of the document chosen; the list and the sentence of a list cut
-               * short; the card; the form, « Nouveau » and « Supprimer ».
-               * - A column and a line of the card per single field and per link to one
-               *   document (M4, Q1, Q5, Q13). A link shows the label of its document
-               *   (`labelFieldOf`), « Document supprimé » once it is gone and nothing
-               *   when it is empty (Q12): computed rows for the list, a computed text
-               *   for the card, as `EcranCommandes` does while PLAT-1653 is open. A
-               *   field that is not a text is written as a cell of a list writes it
-               *   (`formatCell`): a `Text` reads a text only.
+               * A document that lives under another (R39, R43 of PLAT-919) has no
+               * `<Entity>List`. Its `<Entity>Screen` receives the key of each parent
+               * (`m2rUserKey`) for its subscription and its routes; it goes back to the
+               * page of its parent, also once deleted, and does not show the link to it.
+               *
+               * The page shows the documents that live right under it (R40 to R42), after its
+               * own parts. They are saved on their own page, not with it.
+               * - Several: a tab « Subscriptions (2) », with a table to read, the last created
+               *   first, « Nouveau », and a click that opens the page of the document.
+               * - One: a section of « Général », with « Ouvrir », or « Créer » when there is none.
+               * - Neither « Nouveau » nor « Créer » before the parent is saved: the document has
+               *   no key to keep yet.
+               * - The page subscribes to them, by the key of its document, and gives them to
+               *   these compositions by properties: their content reads nothing around their
+               *   card.
+               *
+               * Both pages subscribe to the publication `<Entity>Publication`, that
+               * `publicationOf` writes.
+               *
+               * The list has a column per single field and per link to one document (Q1,
+               * Q5, Q13 of PLAT-1046), the dates the system writes last.
+               * - A link shows the label of its document (`labelFieldOf`), « Document
+               *   supprimé » once it is gone and nothing when it is empty (Q12), computed in
+               *   each row while PLAT-1653 is open.
+               * - The label and the mandatory columns always show; the others from a medium
+               *   screen up, the dates the system writes from a large one (`visible`).
                * - A list with nothing to show has the column of the key, `_id`,
                *   titled « Identifiant »: a `Table` wants a column (Q14).
-               * - A field control per field and per link, in the order of the entity
-               *   (M5). A link has a control, a column and a line only when the document
-               *   keeps it as a key, as the field control wants it (PLAT-1293 CF3): not
-               *   composite, without opposite — the orders of a client are read from
-               *   the orders —, and aiming at a document (Q13).
+               * - « Nouveau » opens the route of the document with the key `nouveau`, for
+               *   which `documentRouteOf` gives an empty document. There is none when a
+               *   mandatory field is a secret: no form could fill it.
                *
-               * The layout is not the pattern's (M3b, Q11): the list in a `Column` that
-               * grows and takes the width the right column leaves; the card and the form
-               * in a `Column` of the width of its content; no margin (`gap` 0 on the
-               * `Row` and on the columns, `padding` 0 on each `Section`). The card is a
-               * `Grid` of two columns, the name of each feature then its value; the
-               * controls in a `FormLayout` of one column; « Enregistrer », « Nouveau »
-               * and « Supprimer » share a `Toolbar` at the bottom of the form, where
-               * « Enregistrer » still submits it (an inner `Button` is a `button`, not
-               * a `submit`, unless it says so). The `Grid` and the `FormLayout` keep
-               * their gap: two lines of text do not touch.
+               * In the page of a document all is changed in one draft and saved at once
+               * (R11, R12).
+               * - The identity band (`identityFieldsOf`) is on three columns (R19).
+               * - « Général » holds the other fields on two columns, then each composition
+               *   of one part as a section (R20, R21), then the dates the system writes,
+               *   under « Suivi ».
+               * - Each composition of several parts has a tab, whose `presentation` is
+               *   always written: a table for a short element (`isShort`), a list beside its
+               *   form otherwise (R23, R25). Changed by hand, it survives the next pass. The
+               *   form of the element is written for both, so that the choice can change.
+               * - Without a composition of several parts, nor several documents that live under
+               *   it, there are no tabs: « Général » is under the band (R22).
+               * - In the form of an element, its own compositions are sections under its
+               *   fields (R33). An entity that composes itself stops there.
                *
-               * Each composition is an element of the root of the produced model
-               * (`into: 'elements'`), named after the entity (Q4); they name each other
-               * by their names. Every spec is literal, its class given as a path: a
-               * class of the platform is constructible in the `map` of a pattern only.
+               * Before the first documents have arrived the page says « Chargement… », and
+               * « Document introuvable. » when none has the key. It keeps the document it
+               * was given when somebody else deletes it: the draft stays, and the server
+               * refuses to save it.
+               *
+               * A form is 960 px wide at most, a table has the whole width (R36).
+               *
+               * The routes are named by a path relative to the target of the mapping
+               * (`boutique.Commande`), as the menu of `moduleOf` names them. Every spec is
+               * literal, its class given as a path: a class of the platform is
+               * constructible in the `map` of a pattern only.
                */
-              export default function (entity, path, entities) {
+              export default function (entity, path, entities, module, parents,
+              held) {
                 const C = (name: string): any => `Platform:component.${name}`
                 const P = (name: string, pkg: string): any => `PlatformComponents:${pkg}.${name}`
-                const ROW = P('Row', 'layout')
-                const COLUMN = P('Column', 'layout')
+                // The two pages every document shares (PLAT-919).
+                const PAGE_LIST = 'PlatformPages:PageListe'
+                const PAGE_DOCUMENT = 'PlatformPages:PageDocument'
                 const SECTION = P('Section', 'layout')
-                const GRID = P('Grid', 'layout')
+                const COLUMN = P('Column', 'layout')
+                const ROW = P('Row', 'layout')
                 const FORM_LAYOUT = P('FormLayout', 'layout')
-                const TOOLBAR = P('Toolbar', 'layout')
                 const TEXT = P('Text', 'infos')
                 const TABLE = P('Table', 'infos')
                 const TABLE_COLUMN = P('TableColumn', 'infos')
@@ -516,11 +604,18 @@ elements:
                 const IF = P('If', 'logic')
                 const STATE = P('State', 'data')
                 const SUBSCRIPTION = P('Subscription', 'data')
+                const PARAMETER_VALUE = P('ParameterValue', 'data')
                 const FORM = P('Form', 'data')
                 const FIELD_CONTROL = P('EntityFieldControl', 'data')
+                const FORM_TABS = P('FormTabs', 'data')
+                const FORM_TAB = P('FormTab', 'data')
+                const SUB_FORM = P('SubForm', 'data')
                 // The most documents a publication sends (M6b): past it, the list says
                 // it is cut short.
                 const LIMIT = 100
+                // A value computed reads no source: `null` empties the one an earlier pass
+                // wrote, when the entity had no link yet.
+                const NONE: any = null
 
                 const LIST = `${entity.name}List`
                 const SCREEN = `${entity.name}Screen`
@@ -530,6 +625,9 @@ elements:
                 const one = lower(entity.name)
                 const many = `${one}s`
                 const here = `${SCREEN}.racine.children`
+                // The two routes of the entity, as `moduleOf` writes them.
+                const LIST_ROUTE = `${module}.${entity.name}s`
+                const DOCUMENT_ROUTE = `${module}.${entity.name}`
 
                 // An entity named as `path` names the screen's: its name for a domain,
                 // its full path for an entity drawn in another model.
@@ -540,48 +638,26 @@ elements:
                       ? other._path()
                       : other.name
 
-                // The fields and the links of the entity, those of the entities it
-                // extends first, each name once; `_id` is the key, not a feature.
-                const lineage: any[] = []
-                for (
-                  let owner: any = entity;
-                  owner && !lineage.includes(owner);
-                  owner = ([] as any[]).concat(owner.extends ?? [])[0]
+                // The documents it lives under, and the key of each: a property of the page,
+                // since the content of a composition does not read the address.
+                const chain: any[] = parents ?? []
+                const holder = chain[chain.length - 1]
+                const keys: string[] = chain.map((up: any) => this.paramOf(up.parent.name))
+                const keyOf = (param: string): string => `${param}Key`
+
+                // A composition is not in the list: its parts are in the page of the
+                // document. The link to the parent is in neither: it is not changed there.
+                const features: any[] = this.featuresOf(entity, entities).filter(
+                  (feature: any) => feature.name !== holder?.link.name
                 )
-                  lineage.unshift(owner)
-                const taken = new Set<string>(['_id'])
-                const features: any[] = []
-                for (const owner of lineage) {
-                  for (const field of owner.fields ?? []) {
-                    if (!field.type || taken.has(field.name)) continue
-                    taken.add(field.name)
-                    features.push({
-                      name: field.name,
-                      owner,
-                      multiple: !!field.multiple,
-                      text: field.type === e('Core:String')
-                    })
-                  }
-                  for (const relation of owner.relations ?? []) {
-                    if (!relation.type || taken.has(relation.name)) continue
-                    taken.add(relation.name)
-                    // A link the document does not keep as a key has no field in it.
-                    if (relation.composite || relation.opposite) continue
-                    const target = this.targetOf(relation, entities)
-                    if (!target) continue
-                    features.push({
-                      name: relation.name,
-                      owner,
-                      multiple: !!relation.multiple,
-                      link: true,
-                      target
-                    })
-                  }
-                }
                 const refOf = (feature: any): string => `${pathOf(feature.owner)}.${feature.name}`
-                // Shown in the list and the card (Q1): a single field, a link to one
-                // document.
-                const shown = features.filter((feature: any) => !feature.multiple)
+                // Shown in the list (Q1): a single field, a link to one document.
+                const listed = features.filter((feature: any) => !feature.multiple && !feature.part)
+                const datesLast = (list: any[]): any[] => [
+                  ...list.filter((feature: any) => !feature.technical),
+                  ...list.filter((feature: any) => feature.technical)
+                ]
+                const shown = datesLast(listed)
                 const links = shown.filter((feature: any) => feature.link)
 
                 // The state of the documents of an entity a link targets: the documents
@@ -609,12 +685,6 @@ elements:
                   const found = `(scope.${stateOf(feature.target)} ?? []).find((x) => x._id === ${key})`
                   return `(${key} ? ((linked) => (linked ? linked.${this.labelFieldOf(feature.target)} ?? '' : 'Document supprimé'))(${found}) : '')`
                 }
-                // A value of the document chosen that is not a text, as a cell of a
-                // list writes it (`formatCell`): a text as it is, a number and a date
-                // in the language of the browser, a check for true, the members of a
-                // list joined by commas; nothing for an absent value or an object.
-                const valueText = (feature: any): string =>
-                  `(scope) => { const member = (m: unknown): string => typeof m === 'string' ? m : typeof m === 'number' ? m.toLocaleString() : typeof m === 'boolean' ? String(m) : m instanceof Date ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(m) : ''; const v: unknown = scope.${one}?.${feature.name}; return typeof v === 'boolean' ? (v ? '✓' : '') : Array.isArray(v) ? v.map(member).filter((t) => t !== '').join(', ') : member(v) }`
                 const columnOf = (feature: any): string =>
                   feature.link ? `${feature.name}Label` : feature.name
 
@@ -651,6 +721,7 @@ elements:
                   name,
                   instanceOf: C(vocation),
                   property: `${owner}.${name}`,
+                  source: NONE,
                   expression: expression(compute)
                 })
                 const zone = (component: string, name: string, children: any[]): any => ({
@@ -671,25 +742,29 @@ elements:
                   property: `${component}.${name}`,
                   value
                 })
-                const noGap = (component: string): any => number(component, 'gap', 0)
-                const noPadding = (component: string): any => ({
+                const choice = (component: string, name: string, value: string): any => ({
+                  name,
+                  instanceOf: C('EnumValue'),
+                  property: `${component}.${name}`,
+                  value
+                })
+                const pointing = (component: string, name: string, value: string[]): any => ({
+                  name,
+                  instanceOf: C('ElementValue'),
+                  property: `${component}.${name}`,
+                  value
+                })
+                const style = (component: string, value: any): any => ({
                   name: 'style',
                   instanceOf: C('StyleValue'),
                   property: `${component}.style`,
-                  value: {
-                    name: 'value',
-                    instanceOf: 'Platform:Style',
-                    padding: { name: 'padding', instanceOf: 'Platform:Sides', all: 0 }
-                  }
+                  value: { name: 'value', instanceOf: 'Platform:Style', ...value }
+                })
+                const padding = (sides: any): any => ({
+                  padding: { name: 'padding', into: 'padding', instanceOf: 'Platform:Sides', ...sides }
                 })
                 const text = (name: string, fr: string, en = fr): any =>
                   placed(name, TEXT, [written(TEXT, fr, 'text', en)])
-                const section = (name: string, fr: string, en: string, children: any[]): any =>
-                  placed(name, SECTION, [
-                    written(SECTION, fr, 'title', en),
-                    noPadding(SECTION),
-                    zone(SECTION, 'children', children)
-                  ])
                 const when = (name: string, compute: string, children: any[], otherwise: any[] = []): any =>
                   placed(name, IF, [
                     computed(IF, 'condition', compute, 'BooleanValue'),
@@ -726,258 +801,680 @@ elements:
                       : []),
                     ...(compute ? [computed(STATE, 'value', compute)] : [])
                   ])
-                // The properties of a list or of a screen (C2 of PLAT-1009): the
-                // document chosen, the event raised when the choice changes, and for a
-                // list the documents it shows.
-                const choiceProperties = (list: boolean): any[] => [
-                  ...(list
-                    ? [{ name: 'documents', instanceOf: C('DocumentsProperty'), entity: path, multiple: true }]
-                    : []),
-                  { name: 'selected', instanceOf: C('DocumentsProperty'), entity: path },
-                  { name: 'onChange', instanceOf: C('EventProperty'), valueType: path }
-                ]
+                // Opens a route of the entity: the route of its list, or the route of a
+                // document, whose key is the one written, or the document the event
+                // carries (PLAT-1372 A2, A4). The keys of the parents are those of the page.
+                const keyArguments = (route: string, params: string[], owner = SCREEN): any[] =>
+                  params.map((param) => ({
+                    name: param,
+                    instanceOf: 'Platform:RouteArgument',
+                    param: `${route}.${param}`,
+                    source: `${owner}.${keyOf(param)}`
+                  }))
+                const toList = (): any => ({
+                  name: 'ouvrirListe',
+                  instanceOf: 'Platform:actions.Navigate',
+                  route: LIST_ROUTE
+                })
+                const toDocument = (key?: string): any => {
+                  const param = this.paramOf(entity.name)
+                  return {
+                    name: 'ouvrir',
+                    instanceOf: 'Platform:actions.Navigate',
+                    route: DOCUMENT_ROUTE,
+                    arguments: [
+                      ...keyArguments(DOCUMENT_ROUTE, keys),
+                      {
+                        name: param,
+                        instanceOf: 'Platform:RouteArgument',
+                        param: `${DOCUMENT_ROUTE}.${param}`,
+                        ...(key ? { value: key } : {})
+                      }
+                    ]
+                  }
+                }
 
-                // `<Entity>List`: a `Table` of its documents, whose row lit is
-                // `selected` and whose click raises `onChange` with the row. The name of
-                // a column is the name of the value it shows in the row.
+                // Where the page goes back to: the list, or the page of the parent.
+                const toParent = (): any => {
+                  if (!holder) return toList()
+                  const route = `${module}.${holder.parent.name}`
+                  return {
+                    name: 'ouvrirParent',
+                    instanceOf: 'Platform:actions.Navigate',
+                    route,
+                    arguments: keyArguments(route, keys)
+                  }
+                }
+
+                // What the list reads: the subscription, the state of the documents, then
+                // one state per entity a link targets.
+                const all = '(scope, docs) => docs'
+                const subscription = (ready: string): any =>
+                  placed('abonnement', SUBSCRIPTION, [
+                    pointing(SUBSCRIPTION, 'publication', [PUBLICATION]),
+                    pointing(SUBSCRIPTION, 'ready', [ready]),
+                    // The documents of the parent only.
+                    ...keys.slice(-1).map((param) =>
+                      zone(SUBSCRIPTION, 'values', [
+                        placed(param, PARAMETER_VALUE, [
+                          pointing(PARAMETER_VALUE, 'parameter', [`${PUBLICATION}.${keyOf(param)}`]),
+                          read(PARAMETER_VALUE, 'value', `${SCREEN}.${keyOf(param)}`, 'TextValue')
+                        ])
+                      ])
+                    )
+                  ])
+
+                // A column that always shows writes no size: the label, the mandatory ones,
+                // or the first when there is none.
+                const label = this.labelFieldOf(entity)
+                const columnsOf = (of: any, shown: any[]): any => {
+                  const always = shown.filter(
+                    (feature: any) =>
+                      feature.name === this.labelFieldOf(of) || (feature.mandatory && !feature.technical)
+                  )
+                  const visibleFrom = (feature: any): any[] =>
+                    (always.length ? always : shown.slice(0, 1)).includes(feature)
+                      ? []
+                      : [choice(TABLE_COLUMN, 'visible', feature.technical ? 'lg' : 'md')]
+                  return zone(
+                    TABLE,
+                    'columns',
+                    shown.length
+                      ? shown.map((feature: any) =>
+                          placed(columnOf(feature), TABLE_COLUMN, [
+                            written(TABLE_COLUMN, this.labelOf(feature.name), 'title'),
+                            ...visibleFrom(feature)
+                          ])
+                        )
+                      : [placed('_id', TABLE_COLUMN, [written(TABLE_COLUMN, 'Identifiant', 'title', 'Id')])]
+                  )
+                }
+                // The rows of a table: the documents, read from `source`, with the label of
+                // each link to a document.
+                const itemsOf = (links: any[], name: string, source: string): any =>
+                  links.length
+                    ? computed(
+                        TABLE,
+                        'items',
+                        `(scope) => (scope.${name} ?? []).map((d) => ({ ...d, ${links
+                          .map((feature: any) => `${columnOf(feature)}: ${labelOfLink(feature, 'd')}`)
+                          .join(', ')} }))`
+                      )
+                    : read(TABLE, 'items', source)
+                // A mandatory secret is in no form: a new document could not be saved.
+                const fieldsOf = (owner: any): any[] => [
+                  ...(owner.fields ?? []),
+                  ...([] as any[]).concat(owner.extends ?? []).flatMap(fieldsOf)
+                ]
+                const isCreatable = (of: any): boolean =>
+                  !fieldsOf(of).some((field: any) => field.mandatory && this.isSecret(field.name))
+                const creatable = isCreatable(entity)
+
+                // `<Entity>List`: the page of the list. `pret` says the first documents
+                // have arrived: « Aucun document. » waits for it, so that a list still
+                // loading does not read as empty. The name of a column is the name
+                // of the value it shows in the row; the label of each link to a document
+                // is computed in each row.
                 const list = {
                   name: LIST,
                   instanceOf: C('Composition'),
                   into: 'elements',
-                  properties: choiceProperties(true),
-                  content: placed('table', TABLE, [
-                    zone(
-                      TABLE,
-                      'columns',
-                      shown.length
-                        ? shown.map((feature: any) =>
-                            placed(columnOf(feature), TABLE_COLUMN, [
-                              written(TABLE_COLUMN, this.labelOf(feature.name), 'title')
-                            ])
-                          )
-                        : [
-                            placed('_id', TABLE_COLUMN, [
-                              written(TABLE_COLUMN, 'Identifiant', 'title', 'Id')
-                            ])
-                          ]
-                    ),
-                    read(TABLE, 'items', `${LIST}.documents`),
-                    read(TABLE, 'selected', `${LIST}.selected`),
-                    event(TABLE, 'onSelect', [raise(`${LIST}.onChange`)])
+                  content: placed('racine', COLUMN, [
+                    zone(COLUMN, 'children', [
+                      state('pret', 'Core:Boolean', false),
+                      subscription(`${LIST}.racine.children.pret`),
+                      state(many, path, true, all),
+                      ...targets.map((target: any) => state(stateOf(target), pathOf(target), true, all)),
+                      placed('page', PAGE_LIST, [
+                        written(PAGE_LIST, `${this.labelOf(entity.name)}s`, 'title'),
+                        computed(
+                          PAGE_LIST,
+                          'empty',
+                          `(scope) => scope.pret === true && (scope.${many} ?? []).length === 0`,
+                          'BooleanValue'
+                        ),
+                        // Cut short as soon as the state holds as many documents as the
+                        // publication sends.
+                        computed(
+                          PAGE_LIST,
+                          'cut',
+                          `(scope) => (scope.${many} ?? []).length >= ${LIMIT}`,
+                          'BooleanValue'
+                        ),
+                        ...(creatable
+                          ? [
+                              zone(PAGE_LIST, 'actions', [
+                                button('nouveau', 'Nouveau', 'New', [toDocument('nouveau')])
+                              ])
+                            ]
+                          : []),
+                        zone(PAGE_LIST, 'children', [
+                          placed('table', TABLE, [
+                            columnsOf(entity, shown),
+                            itemsOf(links, many, `${LIST}.racine.children.${many}`),
+                            event(TABLE, 'onSelect', [toDocument()])
+                          ])
+                        ])
+                      ])
+                    ])
                   ])
                 }
 
-                // The card of the list: the documents of the state, with the label of
-                // each link to a document computed in each row.
-                const documents = links.length
-                  ? computed(
-                      LIST,
-                      'documents',
-                      `(scope) => (scope.${many} ?? []).map((d) => ({ ...d, ${links
-                        .map((feature: any) => `${columnOf(feature)}: ${labelOfLink(feature, 'd')}`)
-                        .join(', ')} }))`
-                    )
-                  : read(LIST, 'documents', `${here}.${many}`)
-                const liste = section('liste', 'Liste', 'List', [
-                  placed(many, LIST, [
-                    documents,
-                    read(LIST, 'selected', `${here}.${one}`),
-                    event(LIST, 'onChange', [raise(`${SCREEN}.onChange`)])
-                  ]),
-                  // The sentence of a list cut short, as soon as the state holds as many
-                  // documents as the publication sends.
-                  when('siCoupee', `(scope) => (scope.${many} ?? []).length >= ${LIMIT}`, [
-                    text(
-                      'coupee',
-                      'Seuls les 100 premiers documents sont affichés.',
-                      'Only the first 100 documents are shown.'
+                const upper = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1)
+                // The controls of fields and links, side by side.
+                const controls = (name: string, columns: string, list: any[]): any =>
+                  placed(name, FORM_LAYOUT, [
+                    choice(FORM_LAYOUT, 'columns', columns),
+                    // The label of a field above its frame is not cut by what scrolls.
+                    style(FORM_LAYOUT, padding({ top: 1 })),
+                    zone(
+                      FORM_LAYOUT,
+                      'children',
+                      list.map((feature: any) =>
+                        placed(feature.name, FIELD_CONTROL, [pointing(FIELD_CONTROL, 'field', [refOf(feature)])])
+                      )
                     )
                   ])
-                ])
-
-                // The card: the name of each feature, then its value, in a grid; without
-                // a document, « Ce document a été supprimé » when the page still has a
-                // choice, « Aucun document choisi » otherwise.
-                const fiche = section('fiche', 'Fiche', 'Card', [
-                  when(
-                    'siChoisi',
-                    `(scope) => !!scope.${one}`,
-                    [
-                      placed('grille', GRID, [
-                        number(GRID, 'columns', 2),
-                        zone(
-                          GRID,
-                          'children',
-                          shown.flatMap((feature: any) => [
-                            text(`titre${feature.name.charAt(0).toUpperCase()}${feature.name.slice(1)}`, this.labelOf(feature.name)),
-                            feature.link || !feature.text
-                              ? placed(feature.name, TEXT, [
-                                  {
-                                    name: 'text',
-                                    instanceOf: C('I18nTextValue'),
-                                    property: `${TEXT}.text`,
-                                    expression: {
-                                      name: 'expression',
-                                      instanceOf: 'Platform:Expression',
-                                      compute: `export default ${
-                                        feature.link
-                                          ? `(scope) => ${labelOfLink(feature, `scope.${one}`)}`
-                                          : valueText(feature)
-                                      }\n`
-                                    }
-                                  }
-                                ])
-                              : placed(feature.name, TEXT, [
-                                  {
-                                    name: 'text',
-                                    instanceOf: C('I18nTextValue'),
-                                    property: `${TEXT}.text`,
-                                    source: refOf(feature)
-                                  }
-                                ])
-                          ])
-                        )
-                      ])
-                    ],
-                    [
-                      when(
-                        'siSupprime',
-                        '(scope) => !!scope.selected',
-                        [text('supprime', 'Ce document a été supprimé', 'This document has been deleted')],
-                        [text('aucun', 'Aucun document choisi', 'No document selected')]
-                      )
-                    ]
+                // A group of fields in a frame, titled or not.
+                const framed = (name: string, child: any, title?: string[]): any =>
+                  placed(name, SECTION, [
+                    ...(title ? [written(SECTION, title[0], 'title', title[1])] : []),
+                    style(SECTION, { maxWidth: '960' }),
+                    zone(SECTION, 'children', [child])
+                  ])
+                // A part of the page: a composition of its own. It lives in the form unless it
+                // shows no field of the document. A content written as a function receives the
+                // name the composition takes.
+                const parts: any[] = []
+                const partOf = (
+                  suffix: string,
+                  content: any,
+                  properties: any[] = [],
+                  inForm = true
+                ): string => {
+                  const wanted = `${entity.name}${suffix}`
+                  const taken = [LIST, SCREEN, PUBLICATION, ...parts.map((part: any) => part.name)]
+                  const name =
+                    taken.includes(wanted) || entities.some((other: any) => other.name === wanted)
+                      ? `${wanted}Partie`
+                      : wanted
+                  parts.push({
+                    name,
+                    instanceOf: C('Composition'),
+                    into: 'elements',
+                    formEntity: inForm ? path : NONE,
+                    properties: properties.length ? properties : NONE,
+                    content: typeof content === 'function' ? content(name) : content
+                  })
+                  return name
+                }
+                // The controls of the fields, then a section per composition, kept apart.
+                // `around` holds the entities met on the way down: one that comes back is
+                // left out.
+                const contentOf = (list: any[], around: any[]): any[] => {
+                  const own = list.filter((feature: any) => !feature.part)
+                  const inside = list.filter(
+                    (feature: any) => feature.part && !around.includes(feature.target)
                   )
-                ])
-
-                // The form (PLAT-1293): the draft of the document chosen, a field
-                // control per feature, and the toolbar. Its submission saves the draft —
-                // created without a key, changed with one — then raises `onChange` with
-                // the document saved. « Nouveau » raises `onChange` without a document,
-                // « Supprimer » deletes the document once confirmed then does the same;
-                // both show only with a document.
-                const boutons = placed('boutons', TOOLBAR, [
-                  zone(TOOLBAR, 'children', [
-                    ...(features.length
+                  if (!own.length && !inside.length) return []
+                  return [
+                    placed('contenu', COLUMN, [
+                      number(COLUMN, 'gap', 2),
+                      zone(COLUMN, 'children', [
+                        ...(own.length
+                          ? [
+                              controls('champs', '2', [
+                                ...own.filter((feature: any) => !feature.technical),
+                                ...own.filter((feature: any) => feature.technical)
+                              ])
+                            ]
+                          : []),
+                        ...inside.map((feature: any) => subForm(feature, around))
+                      ])
+                    ])
+                  ]
+                }
+                // The parts of a composition: the fields of the only one, or the list of
+                // them all, whose form is written even under a table.
+                const subForm = (feature: any, around: any[]): any =>
+                  placed(`partie${upper(feature.name)}`, SUB_FORM, [
+                    pointing(SUB_FORM, 'link', [refOf(feature)]),
+                    ...(feature.multiple
                       ? [
-                          placed('enregistrer', BUTTON, [
-                            written(BUTTON, 'Enregistrer', 'text', 'Save'),
-                            {
-                              name: 'type',
-                              instanceOf: C('EnumValue'),
-                              property: `${BUTTON}.type`,
-                              value: 'submit'
-                            }
-                          ])
+                          choice(
+                            SUB_FORM,
+                            'presentation',
+                            this.isShort(feature.target, entities) ? 'table' : 'masterDetail'
+                          )
                         ]
                       : []),
-                    when('siModifiable', `(scope) => !!scope.${one}`, [
-                      button('nouveau', 'Nouveau', 'New', [raise(`${SCREEN}.onChange`)]),
-                      button('supprimer', 'Supprimer', 'Delete', [
+                    zone(
+                      SUB_FORM,
+                      'children',
+                      contentOf(this.featuresOf(feature.target, entities), [...around, feature.target])
+                    )
+                  ])
+
+                const identity = this.identityFieldsOf(entity, features)
+                const tabbed = features.filter((feature: any) => feature.part && feature.multiple)
+                const general = features.filter(
+                  (feature: any) => !identity.includes(feature) && !tabbed.includes(feature)
+                )
+                const own = general.filter((feature: any) => !feature.part && !feature.technical)
+                const dates = general.filter((feature: any) => feature.technical)
+                const single = general.filter(
+                  (feature: any) => feature.part && feature.target !== entity
+                )
+
+                // The documents that live right under this one (R40 to R42).
+                const attached: any[] = (held ?? []).map(({ entity: of, link, relation }: any) => ({
+                  of,
+                  link,
+                  relation,
+                  suffix: upper(relation.name),
+                  title: this.labelOf(relation.name),
+                  documents: `rattaches${upper(relation.name)}`,
+                  ready: `arrives${upper(relation.name)}`,
+                  // Without the link to this document: all of them have the same.
+                  shown: datesLast(
+                    this.featuresOf(of, entities).filter(
+                      (feature: any) => !feature.multiple && !feature.part && feature.name !== link.name
+                    )
+                  )
+                }))
+                const several = attached.filter(({ relation }: any) => relation.multiple)
+                const alone = attached.filter(({ relation }: any) => !relation.multiple)
+                // What the page reads of them: those that keep its key, the last created first.
+                // A document that is not saved has none, and no subscription.
+                const attachedStates = attached.flatMap(({ of, link, documents, ready }: any) => {
+                  const created: any = this.createdOf(of, entities)
+                  const time = (doc: string): string => `Number(new Date((${doc}.${created?.name} ?? 0) as string))`
+                  const publication = `${of.name}Publication`
+                  const param = keyOf(this.paramOf(entity.name))
+                  return [
+                    state(ready, 'Core:Boolean', false),
+                    placed(`abonnement${upper(documents)}`, SUBSCRIPTION, [
+                      pointing(SUBSCRIPTION, 'publication', [publication]),
+                      pointing(SUBSCRIPTION, 'ready', [`${here}.${ready}`]),
+                      zone(SUBSCRIPTION, 'values', [
+                        placed(param, PARAMETER_VALUE, [
+                          pointing(PARAMETER_VALUE, 'parameter', [`${publication}.${param}`]),
+                          computed(
+                            PARAMETER_VALUE,
+                            'value',
+                            `(scope) => (scope.${one}?._id ? String(scope.${one}._id) : '')`,
+                            'TextValue'
+                          )
+                        ])
+                      ])
+                    ]),
+                    state(
+                      documents,
+                      pathOf(of),
+                      true,
+                      `(scope, docs) => (scope.${one}?._id ? docs.filter((d) => String(d.${link.name}Id) === String(scope.${one}?._id))${
+                        created ? `.sort((a, b) => ${time('b')} - ${time('a')})` : ''
+                      }.slice(0, ${LIMIT}) : [])`
+                    )
+                  ]
+                })
+                // The properties of a composition that opens them, and what its card gives: this
+                // document, whose key is in their address, and the keys of its own parents.
+                const openingProperties = (): any[] => [
+                  { name: 'parent', instanceOf: C('DocumentsProperty'), entity: path },
+                  ...keys.map((param) => ({ name: keyOf(param), instanceOf: C('TextProperty') }))
+                ]
+                const openingValues = (owner: string): any[] => [
+                  read(owner, 'parent', `${here}.${one}`),
+                  ...keys.map((param) => read(owner, keyOf(param), `${SCREEN}.${keyOf(param)}`, 'TextValue'))
+                ]
+                // Opens one of them: a key written, the document a property holds, or the one
+                // the event carries.
+                const toAttached = (owner: string, of: any, key: { value?: string; source?: string } = {}): any => {
+                  const route = `${module}.${of.name}`
+                  const own = this.paramOf(entity.name)
+                  const param = this.paramOf(of.name)
+                  return {
+                    name: 'ouvrir',
+                    instanceOf: 'Platform:actions.Navigate',
+                    route,
+                    arguments: [
+                      ...keyArguments(route, keys, owner),
+                      {
+                        name: own,
+                        instanceOf: 'Platform:RouteArgument',
+                        param: `${route}.${own}`,
+                        source: `${owner}.parent`
+                      },
+                      { name: param, instanceOf: 'Platform:RouteArgument', param: `${route}.${param}`, ...key }
+                    ]
+                  }
+                }
+                const saveFirst = (): any[] => [
+                  text('enregistrerDabord', 'Enregistrez d\'abord ce document.', 'Save this document first.')
+                ]
+                // Specs are written once each: the engine gives a spec one place.
+                const withTabs = tabbed.length > 0 || several.length > 0
+                const underTabs = (): any[] => (withTabs ? [style(COLUMN, padding({ top: 1 }))] : [])
+                // The only document of a relation (R42): « Ouvrir » or « Créer ».
+                const aloneSection = (owner: string, { of, suffix, title }: any): any =>
+                  framed(
+                    `section${suffix}`,
+                    when(
+                      'siEnregistre',
+                      '(scope) => !!scope.parent?._id',
+                      [
+                        when(
+                          'siExiste',
+                          `(scope) => !!scope.attached${suffix}`,
+                          [
+                            placed('ouverture', ROW, [
+                              zone(ROW, 'children', [
+                                button('ouvrir', 'Ouvrir', 'Open', [
+                                  toAttached(owner, of, { source: `${owner}.attached${suffix}` })
+                                ])
+                              ])
+                            ])
+                          ],
+                          [
+                            when(
+                              'siArrive',
+                              `(scope) => scope.ready${suffix} === true`,
+                              [
+                                text('aucun', 'Aucun document.', 'No document.'),
+                                ...(isCreatable(of)
+                                  ? [
+                                      placed('creation', ROW, [
+                                        zone(ROW, 'children', [
+                                          button('creer', 'Créer', 'Create', [
+                                            toAttached(owner, of, { value: 'nouveau' })
+                                          ])
+                                        ])
+                                      ])
+                                    ]
+                                  : [])
+                              ],
+                              [text('chargement', 'Chargement…', 'Loading…')]
+                            )
+                          ]
+                        )
+                      ],
+                      saveFirst()
+                    ),
+                    [title, title]
+                  )
+                // The documents of a relation towards several (R40, R41), in its tab.
+                const severalTab = (held: any): any => {
+                  const { of, relation, suffix, title, documents, ready, shown } = held
+                  const links = shown.filter((feature: any) => feature.link)
+                  const targets: any[] = []
+                  for (const feature of links)
+                    if (!targets.some((target: any) => target.name === feature.target.name))
+                      targets.push(feature.target)
+                  const name = partOf(
+                    suffix,
+                    (owner: string) =>
+                      placed('racine', COLUMN, [
+                        number(COLUMN, 'gap', 2),
+                        ...underTabs(),
+                        zone(COLUMN, 'children', [
+                          ...targets.map((target: any) => state(stateOf(target), pathOf(target), true, all)),
+                          when(
+                            'siEnregistre',
+                            '(scope) => !!scope.parent?._id',
+                            [
+                              ...(isCreatable(of)
+                                ? [
+                                    placed('boutons', ROW, [
+                                      zone(ROW, 'children', [
+                                        button('nouveau', 'Nouveau', 'New', [
+                                          toAttached(owner, of, { value: 'nouveau' })
+                                        ])
+                                      ])
+                                    ])
+                                  ]
+                                : []),
+                              placed('table', TABLE, [
+                                columnsOf(of, shown),
+                                itemsOf(links, 'attached', `${owner}.attached`),
+                                event(TABLE, 'onSelect', [toAttached(owner, of)])
+                              ]),
+                              when(
+                                'siVide',
+                                '(scope) => scope.ready === true && (scope.attached ?? []).length === 0',
+                                [text('vide', 'Aucun document.', 'No document.')]
+                              ),
+                              when('siCoupee', `(scope) => (scope.attached ?? []).length >= ${LIMIT}`, [
+                                text(
+                                  'coupee',
+                                  `Seuls les ${LIMIT} premiers documents sont affichés.`,
+                                  `Only the first ${LIMIT} documents are shown.`
+                                )
+                              ])
+                            ],
+                            saveFirst()
+                          )
+                        ])
+                      ]),
+                    [
+                      {
+                        name: 'attached',
+                        instanceOf: C('DocumentsProperty'),
+                        entity: pathOf(of),
+                        multiple: true
+                      },
+                      { name: 'ready', instanceOf: C('BooleanProperty') },
+                      ...openingProperties()
+                    ],
+                    false
+                  )
+                  return placed(`onglet${upper(relation.name)}`, FORM_TAB, [
+                    computed(
+                      FORM_TAB,
+                      'label',
+                      `(scope) => ${JSON.stringify(`${title} (`)} + (scope.${documents} ?? []).length + ')'`,
+                      'I18nTextValue'
+                    ),
+                    zone(FORM_TAB, 'children', [
+                      placed('contenu', name, [
+                        read(name, 'attached', `${here}.${documents}`),
+                        read(name, 'ready', `${here}.${ready}`, 'BooleanValue'),
+                        ...openingValues(name)
+                      ])
+                    ])
+                  ])
+                }
+                const identityCard = identity.length
+                  ? [
+                      placed(
+                        'identite',
+                        partOf('Identite', framed('racine', controls('champs', '3', identity)))
+                      )
+                    ]
+                  : []
+                const generalOf = (owner: string): any =>
+                  placed('racine', COLUMN, [
+                    number(COLUMN, 'gap', 2),
+                    ...underTabs(),
+                    zone(COLUMN, 'children', [
+                      ...(own.length
+                        ? [
+                            framed('informations', controls('champs', '2', own), [
+                              'Informations',
+                              'Information'
+                            ])
+                          ]
+                        : []),
+                      ...single.map((feature: any) => subForm(feature, [entity])),
+                      ...alone.map((one: any) => aloneSection(owner, one)),
+                      ...(dates.length
+                        ? [framed('suivi', controls('dates', '2', dates), ['Suivi', 'Tracking'])]
+                        : [])
+                    ])
+                  ])
+                const generalProperties = alone.length
+                  ? [
+                      ...alone.flatMap(({ of, suffix }: any) => [
+                        { name: `attached${suffix}`, instanceOf: C('DocumentsProperty'), entity: pathOf(of) },
+                        { name: `ready${suffix}`, instanceOf: C('BooleanProperty') }
+                      ]),
+                      ...openingProperties()
+                    ]
+                  : []
+                const generalValues = (name: string): any[] =>
+                  alone.length
+                    ? [
+                        ...alone.flatMap(({ suffix, documents, ready }: any) => [
+                          computed(name, `attached${suffix}`, `(scope) => (scope.${documents} ?? [])[0]`),
+                          read(name, `ready${suffix}`, `${here}.${ready}`, 'BooleanValue')
+                        ]),
+                        ...openingValues(name)
+                      ]
+                    : []
+                const generalName =
+                  own.length || dates.length || single.length || alone.length
+                    ? partOf('General', generalOf, generalProperties)
+                    : undefined
+                const generalCard = generalName
+                  ? [placed('general', generalName, generalValues(generalName))]
+                  : []
+                const body: any[] = [
+                  ...identityCard,
+                  ...(withTabs
+                    ? [
+                        placed('onglets', FORM_TABS, [
+                          zone(FORM_TABS, 'children', [
+                            // The red dot of « Général » counts the errors of `fields` (R24).
+                            ...(generalCard.length
+                              ? [
+                                  placed('general', FORM_TAB, [
+                                    written(FORM_TAB, 'Général', 'label', 'General'),
+                                    pointing(FORM_TAB, 'fields', general.map(refOf)),
+                                    zone(FORM_TAB, 'children', generalCard)
+                                  ])
+                                ]
+                              : []),
+                            ...tabbed.map((feature: any) =>
+                              placed(`onglet${upper(feature.name)}`, FORM_TAB, [
+                                written(FORM_TAB, this.labelOf(feature.name), 'label'),
+                                pointing(FORM_TAB, 'link', [refOf(feature)]),
+                                zone(FORM_TAB, 'children', [
+                                  placed(
+                                    'contenu',
+                                    partOf(
+                                      upper(feature.name),
+                                      placed('racine', COLUMN, [
+                                        ...underTabs(),
+                                        zone(COLUMN, 'children', [subForm(feature, [entity])])
+                                      ])
+                                    )
+                                  )
+                                ])
+                              ])
+                            ),
+                            ...several.map(severalTab)
+                          ])
+                        ])
+                      ]
+                    : generalCard)
+                ]
+
+                const back = `‹ ${holder ? this.labelOf(holder.parent.name) : `${this.labelOf(entity.name)}s`}`
+                const form = placed('saisie', FORM, [
+                  read(FORM, 'document', `${here}.${one}`),
+                  {
+                    name: 'requiresChange',
+                    instanceOf: C('BooleanValue'),
+                    property: `${FORM}.requiresChange`,
+                    value: true
+                  },
+                  zone(FORM, 'children', [
+                    placed('page', PAGE_DOCUMENT, [
+                      computed(
+                        PAGE_DOCUMENT,
+                        'title',
+                        `(scope) => scope.${one}?._id ? String(scope.${one}.${label} ?? '') : scope.newTitle`,
+                        'I18nTextValue'
+                      ),
+                      written(PAGE_DOCUMENT, back, 'back'),
+                      computed(PAGE_DOCUMENT, 'saved', `(scope) => !!scope.${one}?._id`, 'BooleanValue'),
+                      event(PAGE_DOCUMENT, 'onBack', [toParent()]),
+                      event(PAGE_DOCUMENT, 'onDelete', [
                         {
                           name: 'supprimer',
                           instanceOf: 'Platform:actions.DeleteDocument',
                           state: `${here}.${one}`
                         },
-                        raise(`${SCREEN}.onChange`)
-                      ])
+                        toParent()
+                      ]),
+                      zone(PAGE_DOCUMENT, 'children', body)
                     ])
+                  ]),
+                  event(FORM, 'onSubmit', [
+                    {
+                      name: 'enregistrer',
+                      instanceOf: 'Platform:actions.SaveDocument',
+                      state: `${here}.${one}`
+                    },
+                    raise(`${SCREEN}.onChange`),
+                    toDocument()
                   ])
                 ])
-                const formulaire = section(
-                  'formulaire',
-                  'Formulaire',
-                  'Form',
-                  features.length
-                    ? [
-                        placed('saisie', FORM, [
-                          read(FORM, 'document', `${here}.${one}`),
-                          zone(FORM, 'children', [
-                            placed('champs', FORM_LAYOUT, [
-                              {
-                                name: 'columns',
-                                instanceOf: C('EnumValue'),
-                                property: `${FORM_LAYOUT}.columns`,
-                                value: '1'
-                              },
-                              zone(
-                                FORM_LAYOUT,
-                                'children',
-                                features.map((feature: any) =>
-                                  placed(feature.name, FIELD_CONTROL, [
-                                    {
-                                      name: 'field',
-                                      instanceOf: C('ElementValue'),
-                                      property: `${FIELD_CONTROL}.field`,
-                                      value: [refOf(feature)]
-                                    }
-                                  ])
-                                )
-                              )
-                            ]),
-                            boutons
-                          ]),
-                          event(FORM, 'onSubmit', [
-                            {
-                              name: 'enregistrer',
-                              instanceOf: 'Platform:actions.SaveDocument',
-                              state: `${here}.${one}`
-                            },
-                            raise(`${SCREEN}.onChange`)
-                          ])
-                        ])
-                      ]
-                    : [boutons]
-                )
 
-                // `<Entity>Screen`: the subscription and the states, then the list on
-                // the left and the card and the form on the right. The document chosen
-                // is the one of the memory whose key is the one of `selected`: a change
-                // made elsewhere shows. It is the last state, the nearest one for a text
-                // that reads a field of the entity.
-                const all = '(scope, docs) => docs'
+                // `<Entity>Screen`: the document is the one of the memory whose key is the
+                // one of `selected`, so that a change made elsewhere shows, or `selected`
+                // itself: a new document, or one that is no longer in the memory.
                 const screen = {
                   name: SCREEN,
                   instanceOf: C('Composition'),
                   into: 'elements',
-                  properties: choiceProperties(false),
+                  properties: [
+                    { name: 'selected', instanceOf: C('DocumentsProperty'), entity: path },
+                    ...keys.map((param) => ({ name: keyOf(param), instanceOf: C('TextProperty') })),
+                    { name: 'newTitle', instanceOf: C('I18nTextProperty') },
+                    { name: 'onChange', instanceOf: C('EventProperty'), valueType: path }
+                  ],
                   content: placed('racine', COLUMN, [
-                    noGap(COLUMN),
                     zone(COLUMN, 'children', [
-                      placed('abonnement', SUBSCRIPTION, [
-                        {
-                          name: 'publication',
-                          instanceOf: C('ElementValue'),
-                          property: `${SUBSCRIPTION}.publication`,
-                          value: [PUBLICATION]
-                        }
-                      ]),
-                      state(many, path, true, all),
-                      ...targets.map((target: any) => state(stateOf(target), pathOf(target), true, all)),
-                      state(one, path, false, '(scope, docs) => docs.find((d) => d._id === scope.selected?._id)'),
-                      placed('ecran', ROW, [
-                        noGap(ROW),
-                        zone(ROW, 'children', [
-                          placed('gauche', COLUMN, [
-                            {
-                              name: 'grow',
-                              instanceOf: C('BooleanValue'),
-                              property: `${COLUMN}.grow`,
-                              value: true
-                            },
-                            noGap(COLUMN),
-                            zone(COLUMN, 'children', [liste])
-                          ]),
-                          placed('detail', COLUMN, [
-                            noGap(COLUMN),
-                            zone(COLUMN, 'children', [fiche, formulaire])
+                      state('documentsArrives', 'Core:Boolean', false),
+                      subscription(`${here}.documentsArrives`),
+                      state(
+                        one,
+                        path,
+                        false,
+                        '(scope, docs) => docs.find((d) => d._id === scope.selected?._id) ?? scope.selected'
+                      ),
+                      ...attachedStates,
+                      when(
+                        'siOuvert',
+                        '(scope) => !!scope.selected',
+                        [form],
+                        [
+                          placed('attente', COLUMN, [
+                            style(COLUMN, padding({ all: 2 })),
+                            zone(COLUMN, 'children', [
+                              when(
+                                'siArrives',
+                                '(scope) => scope.documentsArrives === true',
+                                [text('introuvable', 'Document introuvable.', 'Document not found.')],
+                                [text('chargement', 'Chargement…', 'Loading…')]
+                              ),
+                              placed('retour', ROW, [
+                                zone(ROW, 'children', [
+                                  placed('versListe', BUTTON, [
+                                    written(BUTTON, back),
+                                    event(BUTTON, 'onClick', [toParent()])
+                                  ])
+                                ])
+                              ])
+                            ])
                           ])
-                        ])
-                      ])
+                        ]
+                      )
                     ])
                   ])
                 }
-                return [list, screen] as any
+                return [...(holder ? [] : [list]), screen, ...parts] as any
               }
           - name: publicationOf
             instanceOf: Core:FunctionProperty
@@ -996,6 +1493,9 @@ elements:
                 mandatory: true
                 multiple: true
                 type: Platform:Entity
+              - name: parents
+                instanceOf: Core:InputFeature
+                multiple: true
             output:
               name: output
               instanceOf: Core:OutputFeature
@@ -1018,10 +1518,17 @@ elements:
                * screen shows (M4, Q13); `targetOf` only says the link aims at a
                * document.
                *
+               * The publication of a document that lives under another (R39 of PLAT-919,
+               * `parents` being its chain, `holdersOf`) sends the documents of one parent:
+               * a mandatory parameter, the key of the parent (`m2rUserKey`), a condition on
+               * the link that keeps it, and the last created first when the entity says when
+               * (`createdOf`), so that the 100 sent are the last ones. The parent itself is
+               * not sent: the page does not show it.
+               *
                * Every spec is literal, its class given as a path: a class of the
                * platform is constructible in the `map` of a pattern only.
                */
-              export default function (entity, path, entities) {
+              export default function (entity, path, entities, parents) {
                 // The links of the entity, those of the entities it extends first, each
                 // name once, named where they are drawn.
                 const lineage: any[] = []
@@ -1037,6 +1544,14 @@ elements:
                     : path.includes(':') && typeof owner._path === 'function'
                       ? owner._path()
                       : owner.name
+                const chain: any[] = parents ?? []
+                const holder = chain[chain.length - 1]
+                const refOf = (feature: any): string => `${pathOf(feature.owner)}.${feature.name}`
+                const key = holder ? `${this.paramOf(holder.parent.name)}Key` : ''
+                const created = holder ? this.createdOf(entity, entities) : undefined
+                // `null` empties what an earlier pass wrote: a property left out keeps its
+                // value.
+                const none: any = null
                 const taken = new Set<string>(['_id'])
                 const relations: any[] = []
                 for (const owner of lineage) {
@@ -1046,6 +1561,7 @@ elements:
                     taken.add(relation.name)
                     if (relation.multiple || relation.composite || relation.opposite) continue
                     if (!this.targetOf(relation, entities)) continue
+                    if (relation.name === holder?.link.name) continue
                     relations.push({
                       name: relation.name,
                       instanceOf: 'Platform:PublicationRelation',
@@ -1059,7 +1575,38 @@ elements:
                   into: 'elements',
                   entity: path,
                   limit: 100,
-                  ...(relations.length ? { relations } : {})
+                  parameters: holder
+                    ? [
+                        {
+                          name: key,
+                          instanceOf: 'Platform:PublicationParameter',
+                          type: pathOf(holder.parent),
+                          mandatory: true
+                        }
+                      ]
+                    : none,
+                  conditions: holder
+                    ? [
+                        {
+                          name: 'duParent',
+                          instanceOf: 'Platform:Condition',
+                          field: refOf(holder.link),
+                          comparison: 'equals',
+                          parameter: `${entity.name}Publication.${key}`
+                        }
+                      ]
+                    : none,
+                  sort: created
+                    ? [
+                        {
+                          name: 'recents',
+                          instanceOf: 'Platform:SortKey',
+                          field: refOf(created),
+                          direction: 'descending'
+                        }
+                      ]
+                    : none,
+                  relations: relations.length ? relations : none
                 } as any
               }
           - name: screenedOf
@@ -1086,6 +1633,9 @@ elements:
                * routes of the same list: an entity without a screen has neither a route
                * nor a menu entry.
                *
+               * An entity that is not a document has no screen (R2 of PLAT-919): it is
+               * changed in the document that keeps it. Its name still counts as taken.
+               *
                * - `<Entity>List`, `<Entity>Screen` and `<Entity>Publication` sit beside
                *   the entities: one of them already the name of one of `entities`, or a
                *   name an entity before it took, and the entity loses its screen. Example:
@@ -1108,6 +1658,7 @@ elements:
                 const reserved = new Set<string>()
                 const kept: any[] = []
                 for (const entity of entities) {
+                  if (!this.isDocument(entity)) continue
                   const beside = ['List', 'Screen', 'Publication'].map((suffix) => `${entity.name}${suffix}`)
                   const under = ['s', '', 'Menu'].map((suffix) => `${entity.name}${suffix}`)
                   const taken =
@@ -1204,6 +1755,422 @@ elements:
                     })
                 return walk(entity, [entity])
               }
+          - name: paramOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:String
+            code: |
+              /**
+               * The name of the parameter of the route of a document: the entity with a
+               * lower-case head (`commande`, `ligneDeCommande`). `documentRouteOf` declares
+               * it, and a « Naviguer » towards the route fills it.
+               */
+              export default function (name) {
+                return `${name.charAt(0).toLowerCase()}${name.slice(1)}`
+              }
+          - name: featuresOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * What the document of an entity holds (PLAT-919): the field that names it
+               * (`labelFieldOf`) first, then in the order of the entity its fields then its
+               * relations, those of the entities it extends first (`describeEntity.ts`),
+               * each name once; `_id` is the key, not a feature. Each is
+               * `{ name, owner, multiple, mandatory, text }`, `owner` being the entity that
+               * declares it, with:
+               * - `link` and `target` for a link to a document, when the document keeps it
+               *   as a key (PLAT-1293 CF3): not composite, without opposite, and aiming at a
+               *   document (Q13 of PLAT-1046);
+               * - `part` and `target` for a composition, whose parts are kept in the
+               *   document: composite, towards an entity that is not a document;
+               * - `technical` for a date the system writes (`isTechnical`).
+               *
+               * A relation that is neither is not in the document: it is left out. So is a
+               * field that keeps a secret (`isSecret`): no screen shows it.
+               * `entities` are the entities the Stack kept, where the name of a target is
+               * found, as in `targetOf`.
+               */
+              export default function (entity, entities) {
+                const lineage: any[] = []
+                for (
+                  let owner: any = entity;
+                  owner && !lineage.includes(owner);
+                  owner = ([] as any[]).concat(owner.extends ?? [])[0]
+                )
+                  lineage.unshift(owner)
+                const text = e('Core:String')
+                const taken = new Set<string>(['_id'])
+                const features: any[] = []
+                for (const owner of lineage) {
+                  for (const field of owner.fields ?? []) {
+                    if (!field.type || taken.has(field.name)) continue
+                    taken.add(field.name)
+                    if (this.isSecret(field.name)) continue
+                    features.push({
+                      name: field.name,
+                      owner,
+                      multiple: !!field.multiple,
+                      mandatory: !!field.mandatory,
+                      text: field.type === text,
+                      technical: this.isTechnical(field.name)
+                    })
+                  }
+                  for (const relation of owner.relations ?? []) {
+                    if (!relation.type || taken.has(relation.name)) continue
+                    taken.add(relation.name)
+                    const feature = {
+                      name: relation.name,
+                      owner,
+                      multiple: !!relation.multiple,
+                      mandatory: !!relation.mandatory
+                    }
+                    if (relation.composite) {
+                      const type: any = relation.type
+                      const target =
+                        typeof type === 'string'
+                          ? entities.find((other: any) => other.name === type.replace(/^.*[:.]/, ''))
+                          : type
+                      if (target && !this.isDocument(target)) features.push({ ...feature, part: true, target })
+                    } else if (!relation.opposite) {
+                      const target = this.targetOf(relation, entities)
+                      if (target) features.push({ ...feature, link: true, target })
+                    }
+                  }
+                }
+                const label = this.labelFieldOf(entity)
+                return [
+                  ...features.filter((feature: any) => feature.name === label),
+                  ...features.filter((feature: any) => feature.name !== label)
+                ]
+              }
+          - name: identityFieldsOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: features
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * The features of the identity band, above the tabs of the page of a
+               * document (R19 of PLAT-919): the ones that say which document it is.
+               * - The field that names it (`labelFieldOf`) first, then its mandatory
+               *   single features in the order of the entity, six at most.
+               * - With less than three, the single features that follow complete it up to
+               *   three.
+               *
+               * The dates the system writes (`isTechnical`) are never in it.
+               *
+               * A single feature is a field of one value or a link to one document. An
+               * order of the Boutique has `numero`, `date` and `client`. `features` are
+               * those `featuresOf` gives, and this is a choice among them.
+               */
+              export default function (entity, features) {
+                const single = features.filter(
+                  (feature: any) => !feature.multiple && !feature.part && !feature.technical
+                )
+                const label = this.labelFieldOf(entity)
+                const identity = [
+                  ...single.filter((feature: any) => feature.name === label),
+                  ...single.filter((feature: any) => feature.name !== label && feature.mandatory)
+                ].slice(0, 6)
+                for (const feature of single)
+                  if (identity.length < 3 && !identity.includes(feature)) identity.push(feature)
+                return identity
+              }
+          - name: isShort
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether an element is short (R25 of PLAT-919): no composition of its own and
+               * six single features at most. The tab of a short element is a table changed
+               * in place, the tab of any other a list beside a form.
+               *
+               * A field or a link of several values makes its element long: the table has
+               * cells for single values only, and nobody could change it there.
+               */
+              export default function (entity, entities) {
+                const features = this.featuresOf(entity, entities)
+                return (
+                  features.length <= 6 &&
+                  !features.some((feature: any) => feature.part || feature.multiple)
+                )
+              }
+          - name: isSecret
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether the name of a field says it keeps a secret (PLAT-919): a password,
+               * a hash, a token, a code sent once (`passwordHash`, `token`, `otp`). No
+               * screen shows it, neither the list nor the page of a document.
+               *
+               * It hides the field from the screens only: the publication still sends the
+               * whole document to the browser.
+               */
+              export default function (name) {
+                return /password|passwd|mot_?de_?passe|secret$|api_?key$|hash$|tokens?$|otp$/i.test(name)
+              }
+          - name: isTechnical
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Core:Boolean
+            code: |
+              /**
+               * Whether the name of a field says the system writes it (PLAT-919): the date a
+               * document was created, changed or deleted (`createdAt`, `dateDeCreation`).
+               * The page groups them at its end, under « Suivi », and they are the first
+               * columns a narrow list drops.
+               */
+              export default function (name) {
+                return /^((created|updated|modified|deleted)_?(at|on|date)|date_?(de_?)?(creation|modification|suppression)|(cree|modifie|supprime)_?le)$/i.test(name)
+              }
+          - name: holderOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+              - name: screened
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+            code: |
+              /**
+               * The document another one lives under (R38, R46 of PLAT-919), as
+               * `{ parent, link, relation }`: `M2rUser` for a `UserSubscription`, the feature
+               * `user` (`featuresOf`) that keeps its key, and the relation `subscriptions` of
+               * the parent. `undefined` for a document that
+               * lives alone: it has a menu entry and the page of its list.
+               *
+               * The parent is the entity whose relation marked `owning` targets the
+               * document, and the link is the `opposite` of that relation. A root
+               * (`rootsOf`) has no parent; nor has any document of a model where no entity
+               * is marked `root`. Neither has a document that could not be reached from a
+               * single parent, and the server log says why, with its path:
+               * - two relations marked `owning` target it, even of one parent, as the error
+               *   `twoOwners` of the platform counts them;
+               * - an entity extends its parent: the document may live under any of them;
+               * - its parent has no screen (`screened`);
+               * - it does not keep the key of its parent;
+               * - going up from parent to parent, it comes back to itself, as a folder of
+               *   folders. A circle higher up, that it is not in, leaves it its parent.
+               *
+               * `entities` are all those of the source. The type and the opposite of a
+               * relation are elements, or paths for a domain, as in `targetOf`.
+               */
+              export default function (entity, entities, screened) {
+                const roots: any[] = this.rootsOf(entities)
+                const where = (element: any): string =>
+                  typeof element._path === 'function' ? element._path() : element.name
+                const nameOf = (value: any): string | undefined =>
+                  typeof value === 'string' ? value.replace(/^.*[:.]/, '') : value?.name
+                const targets = (relation: any, child: any): boolean =>
+                  typeof relation.type === 'string'
+                    ? nameOf(relation.type) === child.name
+                    : relation.type === child
+                // The parent of a document, the circles apart, or why it has none.
+                const holderOf = (child: any): { parent?: any; link?: any; relation?: any; why?: string } => {
+                  if (roots.includes(child)) return {}
+                  const owners = entities.flatMap((parent: any) =>
+                    (parent.relations ?? [])
+                      .filter((relation: any) => relation.owning && !relation.composite && targets(relation, child))
+                      .map((relation: any) => ({ parent, relation }))
+                  )
+                  if (!owners.length) return {}
+                  if (owners.length > 1) {
+                    const names = owners.map((owner: any) => `${where(owner.parent)}.${owner.relation.name}`)
+                    return { why: `it lives under ${names.join(' and ')}` }
+                  }
+                  const { parent, relation } = owners[0]
+                  if (entities.some((other: any) => ([] as any[]).concat(other.extends ?? []).includes(parent)))
+                    return { why: `another entity extends its parent ${where(parent)}` }
+                  if (!screened.includes(parent)) return { why: `its parent ${where(parent)} has no screen` }
+                  const opposite = nameOf(relation.opposite)
+                  const link = this.featuresOf(child, entities).find(
+                    (feature: any) => feature.link && !feature.multiple && feature.name === opposite
+                  )
+                  if (!link) return { why: `it does not keep the key of its parent ${where(parent)}` }
+                  return { parent, link, relation }
+                }
+                const { parent, link, relation, why } = holderOf(entity)
+                let reason = why
+                const seen: any[] = []
+                for (let up = parent; up && !seen.includes(up); up = holderOf(up).parent) {
+                  seen.push(up)
+                  if (up === entity) reason = 'it lives under itself'
+                }
+                if (reason) {
+                  log.warning(`${where(entity)}: ${reason}, it keeps its list and its menu entry`)
+                  return undefined
+                }
+                return parent ? { parent, link, relation } : undefined
+              }
+          - name: holdersOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+              - name: screened
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              multiple: true
+            code: |
+              /**
+               * The documents that have a screen, in the order of `screened`, each with the
+               * chain of its parents (R39, R44 of PLAT-919): `{ entity, parents, held }`,
+               * `parents` being the `{ parent, link, relation }` of `holderOf`, the highest
+               * first. The chain of
+               * `UserNotificationSettings` is `M2rUser` then `UserSettings`, and the one of a
+               * document that lives alone is empty. It ends at the first document without a
+               * parent: one of a circle at the latest.
+               *
+               * `held` are the documents that live right under it, which its page shows (R40,
+               * R42), as `{ entity, link, relation }`, in the order of its relations.
+               *
+               * Both Stacks call it once, so that the server log says once why a document
+               * keeps its menu entry.
+               */
+              export default function (entities, screened) {
+                const holders = new Map<any, any>(
+                  screened.map((entity: any) => [entity, this.holderOf(entity, entities, screened)])
+                )
+                const parentsOf = (entity: any): any[] => {
+                  const holder = holders.get(entity)
+                  return holder ? [...parentsOf(holder.parent), holder] : []
+                }
+                const heldOf = (parent: any): any[] =>
+                  (parent.relations ?? []).flatMap((relation: any) =>
+                    screened
+                      .filter((entity: any) => holders.get(entity)?.relation === relation)
+                      .map((entity: any) => ({ entity, link: holders.get(entity).link, relation }))
+                  )
+                return screened.map((entity: any) => ({
+                  entity,
+                  parents: parentsOf(entity),
+                  held: heldOf(entity)
+                }))
+              }
+          - name: createdOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Platform:Entity
+              - name: entities
+                instanceOf: Core:InputFeature
+                mandatory: true
+                multiple: true
+                type: Platform:Entity
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+            code: |
+              /**
+               * The feature of an entity that says when a document was created (`createdAt`,
+               * `dateDeCreation`), among those the system writes (`isTechnical`), or
+               * `undefined` when it has none (PLAT-919). The documents of a parent are read
+               * from the last created to the first.
+               */
+              export default function (entity, entities) {
+                return this.featuresOf(entity, entities).find(
+                  (feature: any) =>
+                    feature.technical && !feature.multiple && /^(created|date_?(de_?)?creation|cree)/i.test(feature.name)
+                )
+              }
       - name: EntitiesToPlatformStack
         instanceOf: Core:Class
         icon: mui:Apps
@@ -1246,6 +2213,10 @@ elements:
                *   given to `moduleOf` come from the same list. An entity that is not a
                *   document has none of them (E6); a list of values is not an entity and is
                *   passed over without a word.
+               * - A document that lives under another (`holderOf`, R38, R39 of PLAT-919) has
+               *   its screen, its publication and the route of a document only, whose address
+               *   has the key of each parent: the page of its parent opens it. A source where
+               *   no entity is marked `root` has none.
                * - The application `<Source>Application` names the module (R8 of
                *   PLAT-1324).
                * - A source without any document writes nothing (E7).
@@ -1284,15 +2255,26 @@ elements:
                   return []
                 }
                 const screened = this.screenedOf(documents)
+                const held: any[] = this.holdersOf(entities, screened)
                 const module = this.moduleOf(
                   source.name,
-                  screened.map((entity: any) => entity.name),
-                  screened.flatMap((entity: any) => mapAll(entity, platformEntityToScreen))
+                  held.filter(({ parents }: any) => !parents.length).map(({ entity }: any) => entity.name),
+                  held.flatMap(({ entity, parents }: any) => {
+                    const routes: any[] = mapAll(entity, platformEntityToScreen)
+                    if (!parents.length) return routes
+                    // The route stays the one of its mapper: what was changed by hand in it is
+                    // kept.
+                    return routes
+                      .filter((route: any) => route.name === entity.name)
+                      .map((route: any) =>
+                        Object.assign(route, this.documentRouteOf(entity.name, entity._path(), parents))
+                      )
+                  })
                 )
                 return [
-                  ...screened.flatMap((entity: any) => [
-                    ...this.screenCompositionsOf(entity, entity._path(), documents),
-                    this.publicationOf(entity, entity._path(), documents)
+                  ...held.flatMap(({ entity, parents, held: under }: any) => [
+                    ...this.screenCompositionsOf(entity, entity._path(), documents, module.name, parents, under),
+                    this.publicationOf(entity, entity._path(), documents, parents)
                   ]),
                   module,
                   this.applicationOf(source.name, module.name)
@@ -1332,7 +2314,7 @@ elements:
                */
               export default function (source) {
                 return [
-                  this.screenOf(source.name, source._path()),
+                  this.screenOf(source.name),
                   this.documentRouteOf(source.name, source._path())
                 ]
               }
@@ -1381,3 +2363,4 @@ depends:
   - Diagram
   - Uml
   - DomainToApplication
+  - PlatformPages
