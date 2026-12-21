@@ -137,7 +137,7 @@ elements:
                 // The publications the screens subscribe to, served by the server (G5, Q9).
                 const publications = publicationsOf([...modules, ...compositions.map((c: any) => c.content).filter(Boolean)])
                 // What the components share to show the values of the model, when one uses it.
-                const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code))
+                const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code)) || usedIn(code, ['Subscribe']).length
                   ? [{ name: 'values', lines: VALUES }]
                   : []
                 const textFile = (name: string, ext: string, fileType: string, lines: string[]) =>
@@ -290,7 +290,7 @@ elements:
                 const react = hooks.length
                   ? [`import { ${[...hooks, ...(node ? ['type ReactNode'] : [])].join(', ')} } from 'react'`]
                   : node ? ["import type { ReactNode } from 'react'"] : []
-                const values = VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))
+                const values = [...usedIn(text, ['Subscribe']), ...VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))]
                 // A schema named as code: not in a key of a text, nor in a text.
                 const schemas = entities.filter((name) => new RegExp(`(?<![\\w.:'"$])${name}(?![\\w'"])`).test(text)).sort()
                 const named = [...core, ...coreTypes.map((t) => `type ${t}`)]
@@ -396,15 +396,70 @@ elements:
                * order is the platform's (`toQuery`): the label of the entity, then the
                * key. Its `relations` are written from its lines as `describeRelations`
                * does: a link the document keeps, under the key it keeps it
-               * (`clientId`), with its fields; an inverse relation, a sort, a condition
-               * or a parameter is not written, and the server log says so.
+               * (`clientId`), with its fields; an inverse relation is not written, and the
+               * server log says so.
+               *
+               * Its conditions, its parameters and its sort (PLAT-2662) are written as
+               * `toQuery` of the platform runs them: a condition per line of `where`, on the
+               * value written or on the one of a parameter, checked against its type; a
+               * mandatory parameter without a value refuses the subscription, an optional one
+               * skips its condition; the keys of its sort in place of the label, then the key.
+               * A publication with a condition or a sort key that cannot be written is left
+               * out, and the server log says so: it is never served wider than the model says.
                */
               function publicationsFileOf(pattern: any, publications: any[]):
               string[] {
-                const blocks = publications.map((publication: any) => {
+                // The key a field or a link is kept under.
+                const storedOf = (feature: any): string =>
+                  feature.instanceOf?._path?.() === 'Platform:EntityRelation'
+                    ? `${pattern.camelOf(feature.name)}${feature.multiple ? 'Ids' : 'Id'}`
+                    : feature.name
+                // What a value of a type is in TypeScript; a link and a value of a list are texts.
+                const kindOf = (type: any): string =>
+                  type?.name === 'Boolean' ? 'boolean' : ['Number', 'Long', 'Decimal'].includes(type?.name) ? 'number'
+                    : ['Date', 'LocalDate', 'DateTime'].includes(type?.name) ? 'date' : 'string'
+                // The line of a condition; nothing when it cannot be written.
+                const conditionOf = (publication: any, condition: any): string | undefined => {
+                  const { field, parameter, value } = condition
+                  const comparison = condition.comparison
+                  if (!field || typeof comparison !== 'string') return undefined
+                  const kind = field.instanceOf?._path?.() === 'Platform:EntityRelation' ? 'string' : kindOf(field.type)
+                  const compared = comparison === 'contains' && (field.multiple || kind !== 'string' || field.type?.instanceOf?._path?.() === 'Core:Enum') ? 'has' : comparison
+                  const line = `field: ${quoted(storedOf(field))}, comparison: ${quoted(compared)}`
+                  if (['isEmpty', 'isNotEmpty'].includes(comparison)) return `{ ${line} }`
+                  if (parameter) {
+                    if (!asList(publication.parameters).includes(parameter)) return undefined
+                    const read = `params, ${quoted(parameter.name)}, '${kindOf(parameter.type)}'`
+                    return parameter.mandatory ? `{ ${line}, value: required(${read}) }` : `...optional(${read}, { ${line} })`
+                  }
+                  const text = value === undefined || value === null ? '' : String(value).trim()
+                  if (!text) return undefined
+                  if (kind === 'boolean') return ['true', 'false'].includes(text) ? `{ ${line}, value: ${text} }` : undefined
+                  if (kind === 'number') {
+                    const number = Number(text.replace(',', '.'))
+                    return Number.isFinite(number) ? `{ ${line}, value: ${number} }` : undefined
+                  }
+                  if (kind === 'date') return Number.isNaN(new Date(text).getTime()) ? undefined : `{ ${line}, value: new Date(${quoted(text)}) }`
+                  return `{ ${line}, value: ${quoted(String(value))} }`
+                }
+                const served: any[] = []
+                const blocks = publications.flatMap((publication: any) => {
                   const schema = pattern.pascalOf(publication.entity.name)
-                  for (const name of ['conditions', 'parameters', 'sort'])
-                    if (asList(publication[name]).length) log.warning(`${publication._path()}: its ${name} are not written`)
+                  const where = asList(publication.conditions).map((condition: any) => {
+                    const line = conditionOf(publication, condition)
+                    if (!line) log.warning(`${condition._path()}: the condition cannot be written, its publication is not served`)
+                    return line
+                  })
+                  const keys = asList(publication.sort).map((key: any) => {
+                    if (!key.field) log.warning(`${key._path()}: the sort key names no field, its publication is not served`)
+                    return key.field
+                      ? `{ field: ${quoted(storedOf(key.field))}, direction: '${key.direction === 'descending' ? 'desc' : 'asc'}' }`
+                      : undefined
+                  })
+                  if ([...where, ...keys].includes(undefined)) return []
+                  served.push(publication)
+                  if (keys.length && !asList(publication.sort).some((key: any) => key.field.name === '_id'))
+                    keys.push("{ field: '_id', direction: 'asc' }")
                   const links: string[] = []
                   for (const line of asList(publication.relations)) {
                     const relation = line.relation
@@ -422,25 +477,80 @@ elements:
                     links.push(line.send === false ? `${key}: false` : `${key}: {${fields ? ` ${fields} ` : ''}}`)
                   }
                   const limit = typeof publication.limit === 'number' ? `, limit: ${publication.limit}` : ''
-                  return [
-                    `DocAdapter.publishResolved(${quoted(publication.name)}, () => ({`,
+                  const query = [
+                    ...(where.length ? [`where: [${where.join(', ')}]`] : []),
+                    `sort: ${keys.length ? `[${keys.join(', ')}]` : `byLabel(${schema})`}`,
+                    ...(typeof publication.limit === 'number' ? [`limit: ${publication.limit}`] : [])
+                  ]
+                  const oneLine = `  query: { ${query.join(', ')} }`
+                  const end = links.length ? ',' : ''
+                  const reads = where.some((line: any) => /\bparams\b/.test(line))
+                  return [[
+                    `DocAdapter.publishResolved(${quoted(publication.name)}, (${reads ? 'params: Params' : ''}) => ({`,
                     `  schema: ${schema},`,
-                    `  query: { sort: byLabel(${schema})${limit} }${links.length ? ',' : ''}`,
+                    ...(oneLine.length <= 100
+                      ? [`${oneLine}${end}`]
+                      : ['  query: {', ...query.map((part, i) => `    ${part}${i < query.length - 1 ? ',' : ''}`), `  }${end}`]),
                     ...(links.length ? [`  relations: { links: { ${links.join(', ')} } }`] : []),
                     '}))'
-                  ]
+                  ]]
                 })
-                const schemas = [...new Set(publications.map((p: any) => pattern.pascalOf(p.entity.name)))].sort()
+                const schemas = [...new Set(served.map((p: any) => pattern.pascalOf(p.entity.name)))].sort()
+                const written = blocks.flat().join('\n')
+                const labelled = written.includes('byLabel(')
+                const mandatory = written.includes(' required(params,')
+                const skipped = written.includes('...optional(params,')
+                const names = [
+                  ...(skipped ? ['type DocCondition'] : []),
+                  ...(labelled ? ['type DocSortKey', 'type FieldShape', 'type Schema', 'SchemaUtil'] : [])
+                ]
                 return [
                   '// The publications the screens subscribe to, served as the platform serves a',
                   '// modelled publication. Generated from the model: change the model, not this file.',
-                  "import { type DocSortKey, type FieldShape, type Schema, SchemaUtil } from '@kogitec/schema/common'",
-                  "import { DocAdapter } from '@kogitec/schema/server'",
-                  `import { ${schemas.join(', ')} } from '../common/entities'`,
-                  '',
-                  '// The order of the platform: the label of the entity, then the key.',
-                  'const byLabel = <Shape extends FieldShape>(schema: Schema<Shape>): DocSortKey[] =>',
-                  "  [...new Set([SchemaUtil.labelField(schema), '_id'])].map((field) => ({ field, direction: 'asc' }))",
+                  ...(names.length ? [`import { ${names.join(', ')} } from '@kogitec/schema/common'`] : []),
+                  ...(served.length ? ["import { DocAdapter } from '@kogitec/schema/server'"] : []),
+                  ...(schemas.length ? [`import { ${schemas.join(', ')} } from '../common/entities'`] : []),
+                  ...(labelled ? [
+                    '',
+                    '// The order of the platform: the label of the entity, then the key.',
+                    'const byLabel = <Shape extends FieldShape>(schema: Schema<Shape>): DocSortKey[] =>',
+                    "  [...new Set([SchemaUtil.labelField(schema), '_id'])].map((field) => ({ field, direction: 'asc' }))"
+                  ] : []),
+                  ...(mandatory || skipped ? [
+                    '',
+                    'type Params = Record<string, unknown> | undefined',
+                    "type Kind = 'string' | 'number' | 'boolean' | 'date'",
+                    '',
+                    '// The value the browser gives a parameter, nothing for an empty one. One of another',
+                    '// type refuses the subscription.',
+                    'const given = (params: Params, name: string, kind: Kind): unknown => {',
+                    '  const value = params?.[name]',
+                    "  if (value === undefined || value === null || value === '') return undefined",
+                    '  const read =',
+                    "    typeof value !== 'string' ? value : kind === 'date' ? new Date(value) : kind === 'number' ? Number(value) : value",
+                    '  const fits =',
+                    "    kind === 'date' ? read instanceof Date && !Number.isNaN(read.getTime()) : kind === 'number' ? Number.isFinite(read) : typeof read === kind",
+                    '  if (!fits) throw new Error(`${name}: the value is not of the type of the parameter`)',
+                    '  return read',
+                    '}'
+                  ] : []),
+                  ...(mandatory ? [
+                    '',
+                    '// The value of a mandatory parameter: without one, the subscription is refused.',
+                    'const required = (params: Params, name: string, kind: Kind): unknown => {',
+                    '  const value = given(params, name, kind)',
+                    '  if (value === undefined) throw new Error(`${name}: the parameter has no value`)',
+                    '  return value',
+                    '}'
+                  ] : []),
+                  ...(skipped ? [
+                    '',
+                    '// The condition on an optional parameter: none without a value.',
+                    "const optional = (params: Params, name: string, kind: Kind, condition: Omit<DocCondition, 'value'>): DocCondition[] => {",
+                    '  const value = given(params, name, kind)',
+                    '  return value === undefined ? [] : [{ ...condition, value }]',
+                    '}'
+                  ] : []),
                   ...blocks.flatMap((block) => ['', ...block])
                 ]
               }
@@ -658,7 +768,8 @@ elements:
                   }
                 }
                 // Each subscription (G2): its publication by name, its documents read
-                // leniently. Its parameters are not written (hors périmètre).
+                // leniently. One whose publication has parameters is placed by `jsxOf`, as
+                // `Subscribe` of `values.tsx` (PLAT-2662): it opens only once they have a value.
                 const readyStates = new Set<any>()
                 const arrivals: string[] = []
                 for (const subscription of tree.filter(isSubscription)) {
@@ -667,13 +778,15 @@ elements:
                     log.warning(`${subscription._path()}: the subscription names no publication of an entity, skipped`)
                     continue
                   }
-                  if (asList(valueNamed(subscription, 'parameters')?.children).length || asList(subscription.values).some((v: any) => v.instanceOf?.name === 'ParameterValue'))
-                    log.warning(`${subscription._path()}: the values of its parameters are not written`)
                   // The state its `ready` names (PLAT-2660): true once its first documents
                   // have arrived, and it stays so, as `WebSubscription` of the platform.
                   const ready = elementsOf(valueNamed(subscription, 'ready'))[0]
                   if (ready && !states.includes(ready))
                     log.warning(`${subscription._path()}: the state its ready names is out of reach, not written`)
+                  if (asList(publication.parameters).length) {
+                    if (states.includes(ready)) readyStates.add(ready)
+                    continue
+                  }
                   if (!states.includes(ready)) {
                     hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
                     continue
@@ -1939,9 +2052,9 @@ elements:
                 '// Generated from the model: change the model, not this file.',
                 "import { CoreIcon, useDialog, useLang, useToast } from '@kogitec/core/client'",
                 "import { type TranslationText, WebModelUtil } from '@kogitec/core/common'",
-                "import { confirmDocDelete, useDocContext, useDocs } from '@kogitec/schema/client'",
-                "import { ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
-                "import { type ReactNode, useMemo } from 'react'",
+                "import { confirmDocDelete, useDocContext, useDocs, useDocSubscriptionResult } from '@kogitec/schema/client'",
+                "import { type DocPubDefinition, ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
+                "import { type ReactNode, useEffect, useMemo } from 'react'",
                 "import { resources } from '../common/i18n'",
                 '',
                 'type Language = ReturnType<typeof useLang>',
@@ -2012,6 +2125,46 @@ elements:
                 '      ),',
                 '    [docs, schema]',
                 '  )',
+                '}',
+                '',
+                '/** The values of the parameters of a publication, by their name. */',
+                'type Values = Record<string, unknown>',
+                '',
+                'type SubscribeProps<Shape extends FieldShape> = {',
+                '  publication: DocPubDefinition<Shape, Values>',
+                '  values: Values',
+                '  /** Told whether the first documents have arrived: a setter of a state. */',
+                '  onReady?: (ready: boolean) => void',
+                '}',
+                '',
+                '/** One subscription, for one set of values: ready once its first documents have arrived, until it goes. */',
+                'const Subscribed = <Shape extends FieldShape>({ publication, values, onReady }: SubscribeProps<Shape>): null => {',
+                '  const { status } = useDocSubscriptionResult(publication, values)',
+                '  useEffect(() => {',
+                '    onReady?.(false)',
+                '    return () => onReady?.(false)',
+                '  }, [onReady])',
+                '  useEffect(() => {',
+                "    if (status === 'ready') onReady?.(true)",
+                '  }, [status, onReady])',
+                '  return null',
+                '}',
+                '',
+                '/**',
+                ' * The subscription to a publication that has parameters. It draws nothing, and',
+                ' * opens nothing while a parameter it needs has no value: the documents of a',
+                ' * parent that is not saved. Another value opens another subscription.',
+                ' */',
+                'export const Subscribe = <Shape extends FieldShape>({',
+                '  publication,',
+                '  values,',
+                '  needs = [],',
+                '  onReady',
+                '}: SubscribeProps<Shape> & { needs?: string[] }): ReactNode => {',
+                '  const key = JSON.stringify(Object.entries(values).filter(([, value]) => !WebModelUtil.isEmptyValue(value)))',
+                '  const given = useMemo<Values>(() => Object.fromEntries(JSON.parse(key)), [key])',
+                '  if (needs.some((name) => !(name in given))) return null',
+                '  return <Subscribed key={key} publication={publication} values={given} onReady={onReady} />',
                 '}',
                 '',
                 '/** What saving and deleting a document need: the documents, the messages, the confirmation. */',
@@ -2973,8 +3126,48 @@ elements:
                 const inCatalogue = component._getModel?.()?.name === 'PlatformComponents'
                 const pkg = component._getComposer?.()?.name
 
-                // A state, a subscription: the component written for its composition or
-                // its page holds it.
+                // A subscription whose publication has parameters (PLAT-2662): `Subscribe` of
+                // `values.tsx`, with the value of each, read, computed or written.
+                if (inCatalogue && pkg === 'data' && component.name === 'Subscription') {
+                  const publication = elementsOf(valueOf('publication'))[0]
+                  const parameters: any[] = asList(publication?.parameters)
+                  if (parameters.length && isA(publication.entity, 'Platform:Entity')) {
+                    const values: string[] = []
+                    for (const placed of zoneOf('values')) {
+                      const own = (name: string): any => asList(placed.values).find((value: any) => value.property?.name === name)
+                      const parameter = elementsOf(own('parameter'))[0]
+                      if (!parameters.includes(parameter)) {
+                        log.warning(`${placed._path()}: it names no parameter of the publication, its value is not written`)
+                        continue
+                      }
+                      const value = own('value')
+                      const written = value?.value
+                      const type = parameter.type?.name
+                      let text: string | undefined
+                      if (value?.expression) text = `${constantOf(placed, value)}(scope)`
+                      else if (value?.source) text = sourceText(value.source)
+                      else if (typeof written === 'number' || typeof written === 'boolean') text = String(written)
+                      else if (typeof written === 'string' && written !== '') {
+                        const number = Number(written.replace(',', '.'))
+                        if (['Number', 'Long', 'Decimal'].includes(type) && Number.isFinite(number)) text = String(number)
+                        else if (type === 'Boolean' && ['true', 'false'].includes(written)) text = written
+                        else text = JSON.stringify(written)
+                      }
+                      if (text) values.push(/^[A-Za-z_$][\w$]*$/.test(text) && text === parameter.name ? text : `${JSON.stringify(parameter.name).replace(/^"([A-Za-z_$][\w$]*)"$/, '$1')}: ${text}`)
+                    }
+                    const needs = parameters.filter((parameter: any) => parameter.mandatory).map((parameter: any) => `'${parameter.name}'`)
+                    const ready = elementsOf(valueOf('ready'))[0]
+                    return tag('Subscribe', [
+                      `publication={${camel(publication.name)}}`,
+                      `values={{ ${values.join(', ')} }}`,
+                      ...(needs.length ? [`needs={[${needs.join(', ')}]}`] : []),
+                      ...(states.includes(ready) ? [`onReady={set${pascal(ready.name)}}`] : [])
+                    ], [])
+                  }
+                }
+
+                // A state, a subscription without parameters: the component written for its
+                // composition or its page holds it.
                 if (inCatalogue && pkg === 'data' && ['State', 'Subscription'].includes(component.name)) return ''
 
                 // A form (PLAT-1293): the draft of the document it reads, a new one when
