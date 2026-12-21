@@ -570,8 +570,16 @@ elements:
                 const pascal = (name: string): string => pattern.pascalOf(name)
                 const tree = root ? treeOf(root) : []
                 const states = tree.filter(isState)
-                const constantOf = (owner: any, value: any): string =>
-                  prefix ? `${prefix}${pascal(owner.name)}${pascal(value.name)}` : `${camel(owner.name)}${pascal(value.name)}`
+                // Two components of the same name keep their own constant: the second one
+                // drawn takes a 2 (PLAT-2661). The same rule as `jsxOf`, which reads them.
+                const constantOf = (owner: any, value: any): string => {
+                  const nameOf = (part: any, own: any): string =>
+                    prefix ? `${prefix}${pascal(part.name)}${pascal(own.name)}` : `${camel(part.name)}${pascal(own.name)}`
+                  const name = nameOf(owner, value)
+                  const alike = tree.filter((part: any) => asList(part.values).some((own: any) => own.expression && nameOf(part, own) === name))
+                  const rank = alike.indexOf(owner)
+                  return rank > 0 ? `${name}${rank + 1}` : name
+                }
                 // The states an action writes.
                 const written = new Set<any>()
                 for (const part of tree)
@@ -2736,10 +2744,17 @@ elements:
                   isA(x, 'Platform:component.ComponentInstance') && x.component?._path?.() === 'PlatformComponents:data.State'
                 const states: any[] = holder ? treeOf(holder.content ?? holder).filter(isState) : []
                 // The constant of an expression: the placed component, then the value,
-                // after the route for a page — the pages of a module share its file.
+                // after the route for a page. Two components of the same name, each in its
+                // section, keep their own: the second one drawn takes a 2 (PLAT-2661). The
+                // same rule as `heldOf`, which declares the constants.
                 const constantOf = (owner: any, value: any): string => {
-                  const own = `${pascal(owner.name)}${pascal(value.name)}`
-                  return route ? `${camel(route.name)}${own}` : `${camel(owner.name)}${pascal(value.name)}`
+                  const nameOf = (part: any, own: any): string =>
+                    route ? `${camel(route.name)}${pascal(part.name)}${pascal(own.name)}` : `${camel(part.name)}${pascal(own.name)}`
+                  const name = nameOf(owner, value)
+                  const alike = treeOf(holder?.content ?? holder ?? owner).filter((part: any) =>
+                    asList(part.values).some((own: any) => own.expression && nameOf(part, own) === name))
+                  const rank = alike.indexOf(owner)
+                  return rank > 0 ? `${name}${rank + 1}` : name
                 }
                 // The entity of a state, and whether it holds a field of it.
                 const entityOf = (state: any): any =>
