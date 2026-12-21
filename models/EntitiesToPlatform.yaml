@@ -1088,7 +1088,7 @@ elements:
                 // A document that is not saved has none, and no subscription.
                 const attachedStates = attached.flatMap(({ of, link, documents, ready }: any) => {
                   const created: any = this.createdOf(of, entities)
-                  const time = (doc: string): string => `Number(new Date((${doc}.${created?.name} ?? 0) as string))`
+                  const time = (doc: string): string => `Number(new Date((${doc}.${created?.name} ?? 0) as string | number | Date))`
                   const publication = `${of.name}Publication`
                   const param = keyOf(this.paramOf(entity.name))
                   return [

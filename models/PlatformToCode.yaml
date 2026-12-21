@@ -741,6 +741,20 @@ elements:
               }
 
 
+              /** Whether a value of the page of a route reads a parameter of
+              the route
+
+              or of a parent (PLAT-2660): the page then receives them. */
+
+
+              function readsParam(route: any): boolean {
+                const params: any[] = []
+                for (let at: any = route; at?.instanceOf?._inherits?.(e('Platform:Route')); at = at._getComposer?.()) params.push(...asList(at.params))
+                return treeOf(route.page).some((part: any) => params.includes(part.source))
+              }
+
+
+
               /**
                * The parameters of a route and of its parents, the parents' first, each
                * with its TypeScript type and whether it may be absent (G3).
@@ -778,7 +792,7 @@ elements:
                   const constant = routeConstantOf(pattern, route, shared)
                   const page = `${constant.replace(/Route$/, '')}Page`
                   let component: string | undefined
-                  if (route.page && holdsState(route.page)) {
+                  if (route.page && (holdsState(route.page) || readsParam(route))) {
                     pages.push(...pageOf(pattern, route, namespace, page, paramsOfChain(route)))
                     component = page
                   } else if (route.page) {
@@ -2483,7 +2497,7 @@ elements:
                *   (`'boutique:…'`), a style as an object, a zone as JSX, a list of
                *   values as its text, a number or a yes/no as such;
                * - a value read or computed (G2 of PLAT-1046) as the variable it reads —
-               *   a state, a prop of the composition, a field of the document a state
+               *   a state, a prop of the composition, a parameter of the route, a field of the document a state
                *   holds — or as the call of the constant its expression became, with
                *   `scope`; a translated text read or computed is the same text in both
                *   languages (`asText`), but a translated text of the composition, which is
@@ -2628,6 +2642,9 @@ elements:
                 const sourceText = (source: any): string | undefined => {
                   if (isState(source)) return camel(source.name)
                   if (holder && source._getComposer?.() === holder) return camel(source.name)
+                  // A parameter of the route of the page, or of a parent: a prop of the page.
+                  for (let x: any = route; isA(x, 'Platform:Route'); x = x._getComposer?.())
+                    if (asList(x.params).includes(source)) return source.name
                   if (isA(source._getComposer?.(), 'Platform:Entity')) {
                     const state = [...states].reverse().find((s: any) => !isMultiple(s) && holds(entityOf(s), source))
                     if (state) {
