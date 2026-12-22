@@ -61,18 +61,27 @@ elements:
                *   when it holds one (G5 of PLAT-1324);
                * - `src/client/<Module>.tsx`: one file per module. A module of the new form
                *   (routes and a menu, PLAT-1322) follows the contract of PLAT-1156: one
-               *   route per `defineRoute`, the module by `defineModule`, each entry by
-               *   `menuItem`, and the page of each route a component that receives its
-               *   parameters (`newModuleOf`, G1 to G3 of PLAT-1324). A module of the old
+               *   route per `defineRoute`, the module by `defineModule` and each entry by
+               *   `menuItem` (`newModuleOf`, G1 to G3 of PLAT-1324). A module of the old
                *   form keeps its buttons and its routes (`ModuleProps`, G6), each page as
                *   JSX (`jsxOf`), and a page that holds a state as a component of the file
                *   (`pageOf`, G3 of PLAT-1046);
+               * - `src/client/routes.ts`, with a module of the new form: every route, apart
+               *   from the modules and the pages, so that a page opens a route without a
+               *   cycle of imports (`routesFileOf`, PLAT-2661);
+               * - `src/client/pages/<Route>Page.tsx`: the page of each of these routes, a
+               *   component that receives its parameters, loaded when the route opens
+               *   (`pageFilesOf`);
                * - `src/client/<Composition>.tsx`: one component per composition its
                *   pages place (PLAT-950), directly or through another composition, its
                *   properties as props, which holds its states and computes its values
                *   from the expressions of the model (`heldOf`, G1 and G2 of PLAT-1046);
                * - `src/client/values.tsx`, when a component uses it: what they share to
                *   show the values of the model as the platform does;
+               * - `src/client/forms.tsx`, when a component holds a form: its draft, the count
+               *   of its changes, « Annuler », « Enregistrer », the guard of its page, its tabs
+               *   and its parts, as the platform does them (`formsFileOf`, PLAT-2663, PLAT-2668,
+               *   PLAT-2669);
                * - `README.md`: how to run the project on a computer, and how to point
                *   it at an existing PostgreSQL base when an entity names its table
                *   (`tablesOf`, PLAT-1460);
@@ -102,11 +111,15 @@ elements:
                 // A route name two modules share: its constants take their module's name.
                 const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
                 const shared = new Set<string>(routeNames.filter((routeName: string, i: number) => routeNames.indexOf(routeName) !== i))
+                const routes = modules.filter(isNewForm).flatMap(routesOf)
                 const moduleFiles = modules.map((module: any) => ({
                   module,
                   name: `${this.pascalOf(module.name)}Module`,
-                  lines: moduleOf(this, module, namespace, entityNames, compositions, shared)
+                  lines: moduleOf(this, module, namespace, entityNames, compositions, shared, routes)
                 }))
+                // The pages of the routes of the new form, each in its file (PLAT-2661).
+                const pageFiles = pageFilesOf(this, routes, namespace, entityNames, compositions, shared)
+                const routeFiles = routes.length ? [{ name: 'routes', lines: routesFileOf(this, routes, namespace, shared) }] : []
                 // The modules the application names, in its order; without an application, all.
                 const shown = application
                   ? asList(application.modules)
@@ -119,18 +132,19 @@ elements:
                 const homeRoute = application?.home
                 const homeFile = homeRoute ? moduleFiles.find((file) => file.module === moduleOfRoute(homeRoute)) : undefined
                 if (homeRoute && !homeFile) log.warning(`${application._path()}: its home route is not in a module of the model, no home`)
-                const home = homeRoute && homeFile ? { constant: routeConstantOf(this, homeRoute, shared), file: homeFile.name } : undefined
+                const home = homeRoute && homeFile ? routeConstantOf(this, homeRoute, shared) : undefined
                 const compositionFiles = compositions.map((composition: any) => ({
                   name: this.pascalOf(composition.name),
-                  lines: compositionOf(this, composition, namespace, compositions, entityNames)
+                  lines: compositionOf(this, composition, namespace, compositions, entityNames, routes, shared)
                 }))
-                const code = [...moduleFiles, ...compositionFiles].flatMap((file) => file.lines).join('\n')
+                const code = [...moduleFiles, ...routeFiles, ...pageFiles, ...compositionFiles].flatMap((file) => file.lines).join('\n')
                 // The publications the screens subscribe to, served by the server (G5, Q9).
                 const publications = publicationsOf([...modules, ...compositions.map((c: any) => c.content).filter(Boolean)])
                 // What the components share to show the values of the model, when one uses it.
-                const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code))
+                const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code)) || usedIn(code, ['Subscribe']).length
                   ? [{ name: 'values', lines: VALUES }]
                   : []
+                const formFiles = usedIn(code, FORM_COMPONENTS).length ? [{ name: 'forms', lines: formsFileOf(namespace) }] : []
                 const textFile = (name: string, ext: string, fileType: string, lines: string[]) =>
                   new TextFile({ name: this.fileNameOf(name, ext), fileType, text: this.textOf(lines) })
                 const tsFile = (name: string, ext: string, lines: string[]) =>
@@ -153,7 +167,11 @@ elements:
                         name: 'client',
                         entries: [
                           tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home, themeImports, defaultName)),
-                          ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
+                          ...[...moduleFiles, ...compositionFiles, ...valueFiles, ...formFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
+                          ...routeFiles.map((file) => tsFile(file.name, 'ts', file.lines)),
+                          ...(pageFiles.length
+                            ? [new Folder({ name: 'pages', entries: pageFiles.map((file) => tsFile(file.name, 'tsx', file.lines)) })]
+                            : []),
                           ...(themes.length
                             ? [new Folder({ name: 'themes', entries: themes.map((theme: any) => tsFile(theme.name, 'ts', themeFileOf(this, theme))) })]
                             : [])
@@ -163,7 +181,7 @@ elements:
                         name: 'common',
                         entries: [
                           tsFile('entities', 'ts', entitiesOf(this, model)),
-                          tsFile('i18n', 'ts', i18nOf(this, namespace, code, [...modules, ...compositions]))
+                          tsFile('i18n', 'ts', i18nOf(this, namespace, code, [...modules, ...compositions], formFiles.length > 0))
                         ]
                       }),
                       new Folder({
@@ -242,33 +260,51 @@ elements:
 
               // What a file names of `@kogitec/schema/client` outside of a tag.
 
-              const SCHEMA_NAMES = ['DocFieldControl', 'SchemaForm',
-              'useDocSubscriptionResult']
+              const SCHEMA_NAMES = ['SchemaForm', 'useDocSubscriptionResult']
 
               const REACT_HOOKS = ['useEffect', 'useMemo', 'useRef', 'useState']
+
+
+              /** The components `src/client/forms.tsx` exports (PLAT-2663,
+              PLAT-2668, PLAT-2669). */
+
+              const FORM_COMPONENTS = [
+                'DocumentForm', 'FormButton', 'FormChanges', 'FormField', 'FormTab', 'FormTabs', 'SubForm', 'SubFormMasterDetail', 'SubFormTable'
+              ]
 
 
               /** What `src/client/values.tsx` exports, and the files import
               from it. */
 
-              const VALUE_NAMES = ['asText', 'deleteDocument', 'formatCell',
-              'holds', 'saveDocument', 'useDocServices', 'useDocsByLabel']
+              const VALUE_NAMES = ['asKey', 'asText', 'deleteDocument',
+              'formatCell', 'holds', 'saveDocument', 'useDocServices',
+              'useDocsByLabel']
 
 
               /**
                * The import lines of a file of the client, for the text it holds: the
                * components its JSX places, the hooks of React it calls, what it calls of
-               * `values.tsx`, the schemas it names and the compositions it places.
+               * `values.tsx`, the schemas it names, the compositions it places and the
+               * routes it opens. `client` is the way to `src/client` from the file.
                */
               function importsOf(text: string, compositions: string[], entities:
-              string[], extra: { core?: string[]; coreTypes?: string[] } = {}):
-              string[] {
-                const core = [...(extra.core ?? []), ...usedIn(text, CORE_COMPONENTS), ...(/\buseLang\(/.test(text) ? ['useLang'] : [])].sort()
+              string[], extra: { core?: string[]; coreTypes?: string[]; client?:
+              string } = {}): string[] {
+                const core = [...(extra.core ?? []), ...usedIn(text, CORE_COMPONENTS), ...['useLang', 'useNavigateTo'].filter((hook) => text.includes(`${hook}(`))].sort()
+                const client = extra.client ?? '.'
+                const opened = [...text.matchAll(/\buseNavigateTo\((\w+)\)/g)].map((found) => found[1])
+                const routes = opened.filter((route, i) => opened.indexOf(route) === i).sort()
                 const coreTypes = extra.coreTypes ?? []
                 const data = SCHEMA_NAMES.filter((n) => new RegExp(`\\b${n}\\b`).test(text)).sort()
                 const own = usedIn(text, compositions)
                 const hooks = REACT_HOOKS.filter((hook) => new RegExp(`\\b${hook}\\b`).test(text))
-                const values = VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))
+                // A zone of a composition is a prop of type `ReactNode` (PLAT-2660).
+                const node = /\bReactNode\b/.test(text)
+                const react = hooks.length
+                  ? [`import { ${[...hooks, ...(node ? ['type ReactNode'] : [])].join(', ')} } from 'react'`]
+                  : node ? ["import type { ReactNode } from 'react'"] : []
+                const forms = [...usedIn(text, FORM_COMPONENTS), ...(/\buseFormHandle\(/.test(text) ? ['useFormHandle'] : [])]
+                const values = [...usedIn(text, ['Subscribe']), ...VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))]
                 // A schema named as code: not in a key of a text, nor in a text.
                 const schemas = entities.filter((name) => new RegExp(`(?<![\\w.:'"$])${name}(?![\\w'"])`).test(text)).sort()
                 const named = [...core, ...coreTypes.map((t) => `type ${t}`)]
@@ -278,10 +314,12 @@ elements:
                 return [
                   ...(named.length ? [coreImport] : []),
                   ...(data.length ? [`import { ${data.join(', ')} } from '@kogitec/schema/client'`] : []),
-                  ...(hooks.length ? [`import { ${hooks.join(', ')} } from 'react'`] : []),
-                  ...(schemas.length ? [`import { ${schemas.join(', ')} } from '../common/entities'`] : []),
-                  ...(values.length ? [`import { ${values.join(', ')} } from './values'`] : []),
-                  ...own.map((name) => `import { ${name} } from './${name}'`)
+                  ...react,
+                  ...(schemas.length ? [`import { ${schemas.join(', ')} } from '${client === '.' ? '..' : '../..'}/common/entities'`] : []),
+                  ...(values.length ? [`import { ${values.join(', ')} } from '${client}/values'`] : []),
+                  ...(forms.length ? [`import { ${forms.join(', ')} } from '${client}/forms'`] : []),
+                  ...(routes.length ? [`import { ${routes.join(', ')} } from '${client}/routes'`] : []),
+                  ...own.map((name) => `import { ${name} } from '${client}/${name}'`)
                 ]
               }
 
@@ -292,7 +330,8 @@ elements:
                * component of the module file (`pageOf`), placed by the route.
                */
               function routeOf(pattern: any, route: any, namespace: string,
-              indent: number, pages: string[][]): string[] {
+              indent: number, pages: string[][], routes: any[], shared:
+              Set<string>): string[] {
                 const pad = ' '.repeat(indent)
                 if (typeof route.path !== 'string' || !route.path) {
                   log.warning(`${route._path()}: the route has no path, skipped`)
@@ -300,11 +339,11 @@ elements:
                 }
                 let page = ''
                 if (route.page && holdsState(route.page)) {
-                  const lines = pageOf(pattern, route, namespace)
+                  const lines = pageOf(pattern, route, namespace, undefined, undefined, routes, shared)
                   pages.push(lines)
                   page = `${pad}        <${pattern.pascalOf(route.name)}Page />`
                 } else if (route.page) page = pattern.jsxOf(route.page, namespace, indent + 8)
-                const children = asList(route.children).map((child: any) => routeOf(pattern, child, namespace, indent + 4, pages))
+                const children = asList(route.children).map((child: any) => routeOf(pattern, child, namespace, indent + 4, pages, routes, shared))
                 const parts: string[][] = [
                   ...(page ? [[`${pad}    {`, `${pad}      index: true,`, `${pad}      element: (`, page, `${pad}      )`, `${pad}    }`]] : []),
                   ...children.filter((lines: string[]) => lines.length)
@@ -373,15 +412,71 @@ elements:
                * order is the platform's (`toQuery`): the label of the entity, then the
                * key. Its `relations` are written from its lines as `describeRelations`
                * does: a link the document keeps, under the key it keeps it
-               * (`clientId`), with its fields; an inverse relation, a sort, a condition
-               * or a parameter is not written, and the server log says so.
+               * (`clientId`), with its fields; an inverse relation is not written, and the
+               * server log says so.
+               *
+               * Its conditions, its parameters and its sort (PLAT-2662) are written as
+               * `toQuery` of the platform runs them: a condition per line of `where`, on the
+               * value written or on the one of a parameter, checked against its type; a
+               * mandatory parameter without a value refuses the subscription, an optional one
+               * skips its condition; the keys of its sort in place of the label, then the key.
+               * A publication with a condition or a sort key that cannot be written is left
+               * out, and the server log says so: it is never served wider than the model says.
                */
               function publicationsFileOf(pattern: any, publications: any[]):
               string[] {
-                const blocks = publications.map((publication: any) => {
+                // The key a field or a link is kept under, as `entities.ts` writes it.
+                const storedOf = (feature: any): string => (feature.name === '_id' ? '_id' : keyOf(pattern, feature))
+                // What a value of a type is in TypeScript; a link and a value of a list are texts.
+                // Nothing for a day or an exact number: the document keeps them as texts, which
+                // neither a date nor a number compares to, and the platform takes neither.
+                const kindOf = (type: any): string | undefined =>
+                  ['LocalDate', 'Decimal'].includes(type?.name) ? undefined
+                    : type?.name === 'Boolean' ? 'boolean' : ['Number', 'Long'].includes(type?.name) ? 'number'
+                      : ['Date', 'DateTime'].includes(type?.name) ? 'date' : 'string'
+                // The line of a condition; nothing when it cannot be written.
+                const conditionOf = (publication: any, condition: any): string | undefined => {
+                  const { field, parameter, value } = condition
+                  const comparison = condition.comparison
+                  if (!field || typeof comparison !== 'string') return undefined
+                  const kind = field.instanceOf?._path?.() === 'Platform:EntityRelation' ? 'string' : kindOf(field.type)
+                  const compared = comparison === 'contains' && (field.multiple || kind !== 'string' || field.type?.instanceOf?._path?.() === 'Core:Enum') ? 'has' : comparison
+                  const line = `field: ${quoted(storedOf(field))}, comparison: ${quoted(compared)}`
+                  if (['isEmpty', 'isNotEmpty'].includes(comparison)) return `{ ${line} }`
+                  if (!kind || (parameter && !kindOf(parameter.type))) return undefined
+                  if (parameter) {
+                    if (!asList(publication.parameters).includes(parameter)) return undefined
+                    const read = `params, ${quoted(parameter.name)}, '${kindOf(parameter.type)}'`
+                    return parameter.mandatory ? `{ ${line}, value: required(${read}) }` : `...optional(${read}, { ${line} })`
+                  }
+                  const text = value === undefined || value === null ? '' : String(value).trim()
+                  if (!text) return undefined
+                  if (kind === 'boolean') return ['true', 'false'].includes(text) ? `{ ${line}, value: ${text} }` : undefined
+                  if (kind === 'number') {
+                    const number = Number(text.replace(',', '.'))
+                    return Number.isFinite(number) ? `{ ${line}, value: ${number} }` : undefined
+                  }
+                  if (kind === 'date') return Number.isNaN(new Date(text).getTime()) ? undefined : `{ ${line}, value: new Date(${quoted(text)}) }`
+                  return `{ ${line}, value: ${quoted(String(value))} }`
+                }
+                const served: any[] = []
+                const blocks = publications.flatMap((publication: any) => {
                   const schema = pattern.pascalOf(publication.entity.name)
-                  for (const name of ['conditions', 'parameters', 'sort'])
-                    if (asList(publication[name]).length) log.warning(`${publication._path()}: its ${name} are not written`)
+                  const where = asList(publication.conditions).map((condition: any) => {
+                    const line = conditionOf(publication, condition)
+                    if (!line) log.warning(`${condition._path()}: the condition cannot be written, its publication is not served`)
+                    return line
+                  })
+                  const keys = asList(publication.sort).map((key: any) => {
+                    if (!key.field) log.warning(`${key._path()}: the sort key names no field, its publication is not served`)
+                    return key.field
+                      ? `{ field: ${quoted(storedOf(key.field))}, direction: '${key.direction === 'descending' ? 'desc' : 'asc'}' }`
+                      : undefined
+                  })
+                  if ([...where, ...keys].includes(undefined)) return []
+                  served.push(publication)
+                  if (keys.length && !asList(publication.sort).some((key: any) => key.field.name === '_id'))
+                    keys.push("{ field: '_id', direction: 'asc' }")
                   const links: string[] = []
                   for (const line of asList(publication.relations)) {
                     const relation = line.relation
@@ -394,40 +489,105 @@ elements:
                     const fields = line.allFields
                       ? "fields: 'all'"
                       : asList(line.fields).length
-                        ? `fields: [${asList(line.fields).map((f: any) => quoted(f.name)).join(', ')}]`
+                        ? `fields: [${asList(line.fields).map((f: any) => quoted(storedOf(f))).join(', ')}]`
                         : ''
                     links.push(line.send === false ? `${key}: false` : `${key}: {${fields ? ` ${fields} ` : ''}}`)
                   }
                   const limit = typeof publication.limit === 'number' ? `, limit: ${publication.limit}` : ''
-                  return [
-                    `DocAdapter.publishResolved(${quoted(publication.name)}, () => ({`,
+                  const query = [
+                    ...(where.length ? [`where: [${where.join(', ')}]`] : []),
+                    `sort: ${keys.length ? `[${keys.join(', ')}]` : `byLabel(${schema})`}`,
+                    ...(typeof publication.limit === 'number' ? [`limit: ${publication.limit}`] : [])
+                  ]
+                  const oneLine = `  query: { ${query.join(', ')} }`
+                  const end = links.length ? ',' : ''
+                  const reads = where.some((line: any) => /\bparams\b/.test(line))
+                  return [[
+                    `DocAdapter.publishResolved(${quoted(publication.name)}, (${reads ? 'params: Params' : ''}) => ({`,
                     `  schema: ${schema},`,
-                    `  query: { sort: byLabel(${schema})${limit} }${links.length ? ',' : ''}`,
+                    ...(oneLine.length <= 100
+                      ? [`${oneLine}${end}`]
+                      : ['  query: {', ...query.map((part, i) => `    ${part}${i < query.length - 1 ? ',' : ''}`), `  }${end}`]),
                     ...(links.length ? [`  relations: { links: { ${links.join(', ')} } }`] : []),
                     '}))'
-                  ]
+                  ]]
                 })
-                const schemas = [...new Set(publications.map((p: any) => pattern.pascalOf(p.entity.name)))].sort()
+                const schemas = [...new Set(served.map((p: any) => pattern.pascalOf(p.entity.name)))].sort()
+                const written = blocks.flat().join('\n')
+                const labelled = written.includes('byLabel(')
+                const mandatory = written.includes(' required(params,')
+                const skipped = written.includes('...optional(params,')
+                const names = [
+                  ...(skipped ? ['type DocCondition'] : []),
+                  ...(labelled ? ['type DocSortKey', 'type FieldShape', 'type Schema', 'SchemaUtil'] : [])
+                ]
                 return [
                   '// The publications the screens subscribe to, served as the platform serves a',
                   '// modelled publication. Generated from the model: change the model, not this file.',
-                  "import { type DocSortKey, type FieldShape, type Schema, SchemaUtil } from '@kogitec/schema/common'",
-                  "import { DocAdapter } from '@kogitec/schema/server'",
-                  `import { ${schemas.join(', ')} } from '../common/entities'`,
-                  '',
-                  '// The order of the platform: the label of the entity, then the key.',
-                  'const byLabel = <Shape extends FieldShape>(schema: Schema<Shape>): DocSortKey[] =>',
-                  "  [...new Set([SchemaUtil.labelField(schema), '_id'])].map((field) => ({ field, direction: 'asc' }))",
+                  ...(names.length ? [`import { ${names.join(', ')} } from '@kogitec/schema/common'`] : []),
+                  ...(served.length ? ["import { DocAdapter } from '@kogitec/schema/server'"] : []),
+                  ...(schemas.length ? [`import { ${schemas.join(', ')} } from '../common/entities'`] : []),
+                  ...(labelled ? [
+                    '',
+                    '// The order of the platform: the label of the entity, then the key.',
+                    'const byLabel = <Shape extends FieldShape>(schema: Schema<Shape>): DocSortKey[] =>',
+                    "  [...new Set([SchemaUtil.labelField(schema), '_id'])].map((field) => ({ field, direction: 'asc' }))"
+                  ] : []),
+                  ...(mandatory || skipped ? [
+                    '',
+                    'type Params = Record<string, unknown> | undefined',
+                    "type Kind = 'string' | 'number' | 'boolean' | 'date'",
+                    '',
+                    '// The value the browser gives a parameter, nothing for an empty one. One of another',
+                    '// type refuses the subscription.',
+                    'const given = (params: Params, name: string, kind: Kind): unknown => {',
+                    '  const value = params?.[name]',
+                    "  if (value === undefined || value === null || value === '') return undefined",
+                    '  const read =',
+                    "    typeof value !== 'string' ? value : kind === 'date' ? new Date(value) : kind === 'number' ? Number(value) : value",
+                    '  const fits =',
+                    "    kind === 'date' ? read instanceof Date && !Number.isNaN(read.getTime()) : kind === 'number' ? Number.isFinite(read) : typeof read === kind",
+                    '  if (!fits) throw new Error(`${name}: the value is not of the type of the parameter`)',
+                    '  return read',
+                    '}'
+                  ] : []),
+                  ...(mandatory ? [
+                    '',
+                    '// The value of a mandatory parameter: without one, the subscription is refused.',
+                    'const required = (params: Params, name: string, kind: Kind): unknown => {',
+                    '  const value = given(params, name, kind)',
+                    '  if (value === undefined) throw new Error(`${name}: the parameter has no value`)',
+                    '  return value',
+                    '}'
+                  ] : []),
+                  ...(skipped ? [
+                    '',
+                    '// The condition on an optional parameter: none without a value.',
+                    "const optional = (params: Params, name: string, kind: Kind, condition: Omit<DocCondition, 'value'>): DocCondition[] => {",
+                    '  const value = given(params, name, kind)',
+                    '  return value === undefined ? [] : [{ ...condition, value }]',
+                    '}'
+                  ] : []),
                   ...blocks.flatMap((block) => ['', ...block])
                 ]
               }
 
 
-              /** Whether what an element draws holds a state or computes a
-              value. */
-
+              /**
+               * Whether what an element draws holds a state, subscribes, computes a value or
+               * opens a route: what a hook or a constant of its component gives.
+               */
               function holdsState(element: any): boolean {
-                return treeOf(element).some((part: any) => isState(part) || !!part.expression)
+                return treeOf(element).some((part: any) => isState(part) || isSubscription(part) || !!part.expression || isNavigation(part))
+              }
+
+
+
+              /** Whether an element is the action « naviguer » (PLAT-2661). */
+
+
+              function isNavigation(element: any): boolean {
+                return element?.instanceOf?._path?.() === 'Platform:actions.Navigate'
               }
 
 
@@ -442,10 +602,13 @@ elements:
                */
               function pageOf(pattern: any, route: any, namespace: string, name
               = `${pattern.pascalOf(route.name)}Page`, params: [string, string,
-              boolean][] = []): string[] {
+              boolean][] = [], routes: any[] = [], shared: Set<string> = new
+              Set()):
+
+              string[] {
                 const content = pattern.jsxOf(route.page, namespace, 4)
                 const props: [string, string][] = params.map(([param, type]) => [param, type])
-                const held = heldOf(pattern, route.page, `${name}Scope`, props, content, pattern.camelOf(route.name))
+                const held = heldOf(pattern, route.page, `${name}Scope`, props, content, pattern.camelOf(route.name), routes, shared)
                 const propsType = params.length
                   ? `{ ${params.map(([param, type, optional]) => `${param}${optional ? '?' : ''}: ${type}`).join('; ')} }`
                   : ''
@@ -524,14 +687,25 @@ elements:
                * constant `<component><Value>`, after `prefix` — the route of a page.
                */
               function heldOf(pattern: any, root: any, scopeName: string, props:
-              [string, string][], content: string, prefix = ''): { types:
-              string[]; constants: string[]; hooks: string[] } {
+              [string, string][], content: string, prefix = '', routes: any[] =
+              [], shared: Set<string> =
+
+              new Set()): { types: string[]; constants: string[]; hooks:
+              string[] } {
                 const camel = (name: string): string => pattern.camelOf(name)
                 const pascal = (name: string): string => pattern.pascalOf(name)
                 const tree = root ? treeOf(root) : []
                 const states = tree.filter(isState)
-                const constantOf = (owner: any, value: any): string =>
-                  prefix ? `${prefix}${pascal(owner.name)}${pascal(value.name)}` : `${camel(owner.name)}${pascal(value.name)}`
+                // Two components of the same name keep their own constant: the second one
+                // drawn takes a 2 (PLAT-2661). The same rule as `jsxOf`, which reads them.
+                const constantOf = (owner: any, value: any): string => {
+                  const nameOf = (part: any, own: any): string =>
+                    prefix ? `${prefix}${pascal(part.name)}${pascal(own.name)}` : `${camel(part.name)}${pascal(own.name)}`
+                  const name = nameOf(owner, value)
+                  const alike = tree.filter((part: any) => asList(part.values).some((own: any) => own.expression && nameOf(part, own) === name))
+                  const rank = alike.indexOf(owner)
+                  return rank > 0 ? `${name}${rank + 1}` : name
+                }
                 // The states an action writes.
                 const written = new Set<any>()
                 for (const part of tree)
@@ -596,17 +770,55 @@ elements:
                 const hooks: string[] = []
                 if (/\bformatCell\(/.test(content)) hooks.push('const language = useLang()')
                 if (/\bservices\)/.test(content)) hooks.push('const services = useDocServices()')
+                // The form of a document an action deletes: it has no more changes then (PLAT-2663).
+                for (const state of states)
+                  if (new RegExp(`handle=\\{${camel(state.name)}Form\\}`).test(content)) hooks.push(`const ${camel(state.name)}Form = useFormHandle()`)
+                // One gesture per route the actions open (PLAT-2661), under the name `jsxOf`
+                // gives it: `open<Route>`, after its module when two routes share the name.
+                const opened = tree.filter(isNavigation).map((action: any) => action.route).filter((route: any, i: number, all: any[]) => route && all.indexOf(route) === i)
+                for (const route of opened) {
+                  const alike = opened.some((other: any) => other !== route && other.name === route.name)
+                  const opener = `open${alike ? pascal(moduleOfRoute(route)?.name ?? '') : ''}${pascal(route.name)}`
+                  if (!new RegExp(`\\b${opener}\\(`).test(content)) continue
+                  if (routes.includes(route)) hooks.push(`const ${opener} = useNavigateTo(${routeConstantOf(pattern, route, shared)})`)
+                  else {
+                    log.warning(`${route._path()}: the route is not one of the application, nothing opens it`)
+                    hooks.push(`const ${opener} = (_params?: unknown): void => undefined`)
+                  }
+                }
                 // Each subscription (G2): its publication by name, its documents read
-                // leniently. Its parameters are not written (hors périmètre).
+                // leniently. One whose publication has parameters is placed by `jsxOf`, as
+                // `Subscribe` of `values.tsx` (PLAT-2662): it opens only once they have a value.
+                const readyStates = new Set<any>()
+                const statuses: string[] = []
+                const arrivals: string[] = []
                 for (const subscription of tree.filter(isSubscription)) {
                   const publication = publicationOfSubscription(subscription)
                   if (!publication) {
                     log.warning(`${subscription._path()}: the subscription names no publication of an entity, skipped`)
                     continue
                   }
-                  if (asList(valueNamed(subscription, 'parameters')?.children).length || asList(subscription.values).some((v: any) => v.instanceOf?.name === 'ParameterValue'))
-                    log.warning(`${subscription._path()}: the values of its parameters are not written`)
-                  hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
+                  // The state its `ready` names (PLAT-2660): true once its first documents
+                  // have arrived, and it stays so, as `WebSubscription` of the platform.
+                  const ready = elementsOf(valueNamed(subscription, 'ready'))[0]
+                  if (ready && !states.includes(ready))
+                    log.warning(`${subscription._path()}: the state its ready names is out of reach, not written`)
+                  if (asList(publication.parameters).length) {
+                    if (states.includes(ready)) readyStates.add(ready)
+                    continue
+                  }
+                  if (!states.includes(ready)) {
+                    hooks.push(`useDocSubscriptionResult(${camel(publication.name)})`)
+                    continue
+                  }
+                  // Two subscriptions may name the same state: the second one takes a 2.
+                  const own = `${camel(ready.name)}Status`
+                  const rank = statuses.filter((other) => other === own).length
+                  statuses.push(own)
+                  const status = rank ? `${own}${rank + 1}` : own
+                  readyStates.add(ready)
+                  hooks.push(`const { status: ${status} } = useDocSubscriptionResult(${camel(publication.name)})`)
+                  arrivals.push('useEffect(() => {', `  if (${status} === 'ready') set${pascal(ready.name)}(true)`, `}, [${status}])`)
                 }
                 const memories: string[] = []
                 for (const state of states) {
@@ -647,10 +859,12 @@ elements:
                     const read = isState(source) || source._getComposer?.() === root?._getComposer?.() ? camel(source.name) : undefined
                     if (!read) log.warning(`${state._path()}: the state reads ${source._path?.() ?? '(none)'}, out of reach`)
                     hooks.push(`const ${name}: ${type} | undefined = ${read ?? 'undefined'}`)
-                  } else hooks.push(`const [${name}, ${setter}] = useState<${type}>()`)
+                  } else if (readyStates.has(state)) hooks.push(`const [${name}, ${setter}] = useState(false)`)
+                  else hooks.push(`const [${name}, ${setter}] = useState<${type}>()`)
                   if (cleared.has(state)) hooks.push(`const [${name}Cleared, ${setter}Cleared] = useState(0)`)
                   before.push(name)
                 }
+                hooks.push(...arrivals)
                 if (/\(scope\)/.test(content)) hooks.push(`const scope: ${scopeName} = { ${before.join(', ')} }`)
                 return { types, constants, hooks }
               }
@@ -720,6 +934,20 @@ elements:
               }
 
 
+              /** Whether a value of the page of a route reads a parameter of
+              the route
+
+              or of a parent (PLAT-2660): the page then receives them. */
+
+
+              function readsParam(route: any): boolean {
+                const params: any[] = []
+                for (let at: any = route; at?.instanceOf?._inherits?.(e('Platform:Route')); at = at._getComposer?.()) params.push(...asList(at.params))
+                return treeOf(route.page).some((part: any) => params.includes(part.source))
+              }
+
+
+
               /**
                * The parameters of a route and of its parents, the parents' first, each
                * with its TypeScript type and whether it may be absent (G3).
@@ -733,38 +961,66 @@ elements:
               }
 
 
+              /** The name of the page of a route, and of its file:
+              `ClientPage`. */
+
+
+              function pageNameOf(pattern: any, route: any, shared:
+              Set<string>): string {
+                return `${routeConstantOf(pattern, route, shared).replace(/Route$/, '')}Page`
+              }
+
+
+
               /**
-               * The lines of `src/client/<Module>.tsx` for a module of the new form
-               * (G1, G2 of PLAT-1324), the contract of PLAT-1156:
-               * - the page of each route, a component `<Route>Page` that receives the
-               *   parameters of its route and its parents (`pageOf`, G3), or that only
-               *   returns its JSX when it holds nothing;
-               * - one exported constant per route by `defineRoute`, its name, its title,
-               *   its typed parameters and its page; a child under its parent. No address
-               *   is written but the `path` a person wrote on a route drawn by hand;
-               * - the module by `defineModule`: its name, its title, every route and its
-               *   menu, each entry by `menuItem` with its title, its icon and its
-               *   arguments when the model holds them.
+               * The files `src/client/pages/<Route>Page.tsx` (PLAT-2661): the page of each
+               * route of the new form, its default export — a component that receives the
+               * parameters of its route and its parents (`pageOf`, G3 of PLAT-1324), or that
+               * only returns its JSX when it holds nothing.
                */
-              function newModuleOf(pattern: any, module: any, namespace: string,
-              entities: string[], compositions: any[], shared: Set<string>):
-              string[] {
-                const name = `${pattern.pascalOf(module.name)}Module`
-                const routes = routesOf(module)
-                const pages: string[] = []
+              function pageFilesOf(pattern: any, routes: any[], namespace:
+              string,
+
+              entities: string[], compositions: any[], shared: Set<string>): {
+              name:
+
+              string; lines: string[] }[] {
+                return routes.filter((route: any) => route.page).map((route: any) => {
+                  const name = pageNameOf(pattern, route, shared)
+                  const body = holdsState(route.page) || readsParam(route)
+                    ? pageOf(pattern, route, namespace, name, paramsOfChain(route), routes, shared)
+                    : [`// The page of the route ${route.name}.`, `const ${name} = () => (`, wrapped(pattern.jsxOf(route.page, namespace, 2), 2), ')', '']
+                  const lines = [...body, `export default ${name}`]
+                  return {
+                    name,
+                    lines: [
+                      '// Generated from the model: change the model, not this file.',
+                      ...importsOf(lines.join('\n'), compositions.map((c: any) => pattern.pascalOf(c.name)), entities, { client: '..' }),
+                      '',
+                      ...lines
+                    ]
+                  }
+                })
+              }
+
+
+
+              /**
+               * The lines of `src/client/routes.ts` (PLAT-2661): one exported constant per
+               * route by `defineRoute`, its name, its title, its typed parameters and its
+               * page; a child under its parent (G1, G2 of PLAT-1324). No address is written
+               * but the `path` a person wrote on a route drawn by hand.
+               *
+               * `useNavigateTo` finds a route by identity: what a page opens is the constant
+               * its module declares. A route holds its page and a page opens routes, so this
+               * file loads each page when its route opens (`lazy`) and imports none.
+               */
+              function routesFileOf(pattern: any, routes: any[], namespace:
+              string,
+
+              shared: Set<string>): string[] {
                 const declarations: string[] = []
                 for (const route of routes) {
-                  const constant = routeConstantOf(pattern, route, shared)
-                  const page = `${constant.replace(/Route$/, '')}Page`
-                  let component: string | undefined
-                  if (route.page && holdsState(route.page)) {
-                    pages.push(...pageOf(pattern, route, namespace, page, paramsOfChain(route)))
-                    component = page
-                  } else if (route.page) {
-                    // A page that holds nothing: `defineRoute` takes a component.
-                    pages.push(`// The page of the route ${route.name}.`, `const ${page} = () => (`, wrapped(pattern.jsxOf(route.page, namespace, 2), 2), ')', '')
-                    component = page
-                  }
                   const params = asList(route.params).map((param: any) => {
                     const type = paramTypeOf(param)
                     return `${param.name}: ${param.optional ? `{ type: '${type}', optional: true }` : `'${type}'`}`
@@ -776,15 +1032,52 @@ elements:
                     ...(route.title && (route.title.fr || route.title.en) ? [`  title: ${titleOf(pattern, route, namespace)}`] : []),
                     ...(typeof route.path === 'string' ? [`  path: ${quoted(route.path)}`] : []),
                     ...(params.length ? [`  params: { ${params.join(', ')} }`] : []),
-                    ...(component ? [`  Component: ${component}`] : [])
+                    ...(route.page ? [`  Component: loaded(() => import('./pages/${pageNameOf(pattern, route, shared)}'))`] : [])
                   ]
                   declarations.push(
-                    `export const ${constant} = defineRoute(${isChild ? `${routeConstantOf(pattern, parent, shared)}, ` : ''}{`,
+                    '',
+                    `export const ${routeConstantOf(pattern, route, shared)} = defineRoute(${isChild ? `${routeConstantOf(pattern, parent, shared)}, ` : ''}{`,
                     ...spec.map((line, i) => (i < spec.length - 1 ? `${line},` : line)),
-                    '})',
-                    ''
+                    '})'
                   )
                 }
+                const withPages = routes.some((route: any) => route.page)
+                return [
+                  '// The routes of the application: its modules declare them, its pages open them.',
+                  '// Generated from the model: change the model, not this file.',
+                  "import { defineRoute } from '@kogitec/core/client'",
+                  ...(withPages
+                    ? [
+                        "import { type ComponentType, createElement, lazy, Suspense } from 'react'",
+                        '',
+                        '// A page is loaded when its route opens: it imports the routes it opens from',
+                        '// this file, which therefore imports no page at start-up.',
+                        'const loaded = <Props extends object>(',
+                        '  load: () => Promise<{ default: ComponentType<Props> }>',
+                        '): ComponentType<Props> => {',
+                        '  const Page = lazy(load) as unknown as ComponentType<Props>',
+                        '  return (props) => createElement(Suspense, null, createElement(Page, props))',
+                        '}'
+                      ]
+                    : []),
+                  ...declarations
+                ]
+              }
+
+
+
+              /**
+               * The lines of `src/client/<Module>.tsx` for a module of the new form
+               * (G1, G2 of PLAT-1324), the contract of PLAT-1156: the module by
+               * `defineModule`, its name, its title, every route — of `routes.ts` — and its
+               * menu, each entry by `menuItem` with its title, its icon and its arguments
+               * when the model holds them.
+               */
+              function newModuleOf(pattern: any, module: any, namespace: string,
+
+              shared: Set<string>): string[] {
+                const name = `${pattern.pascalOf(module.name)}Module`
+                const routes = routesOf(module)
                 const menu = asList(module.menu).flatMap((item: any) => {
                   const route = item.route
                   if (!route || !routes.includes(route)) {
@@ -805,22 +1098,20 @@ elements:
                   ]
                   return [`menuItem(${routeConstantOf(pattern, route, shared)}${options.length ? `, { ${options.join(', ')} }` : ''})`]
                 })
+                const constants = routes.map((route: any) => routeConstantOf(pattern, route, shared))
                 const body = [
-                  ...pages,
-                  ...declarations,
                   `export const ${name} = defineModule({`,
                   `  name: '${module.name}',`,
                   `  title: ${titleOf(pattern, module, namespace)},`,
-                  `  routes: [${routes.map((route: any) => routeConstantOf(pattern, route, shared)).join(', ')}],`,
+                  `  routes: [${constants.join(', ')}],`,
                   ...(menu.length ? ['  menu: [', ...menu.map((line: string, i: number) => `    ${line}${i < menu.length - 1 ? ',' : ''}`), '  ]'] : ['  menu: []']),
                   '})'
                 ]
-                const text = body.join('\n')
-                const core = ['defineModule', ...(declarations.length ? ['defineRoute'] : []), ...(menu.length ? ['menuItem'] : [])]
                 return [
                   `// The module ${module.name} of the application: its routes and its menu.`,
                   '// Generated from the model: change the model, not this file.',
-                  ...importsOf(text, compositions.map((c: any) => pattern.pascalOf(c.name)), entities, { core }),
+                  `import { defineModule${menu.length ? ', menuItem' : ''} } from '@kogitec/core/client'`,
+                  ...(constants.length ? [`import { ${[...constants].sort().join(', ')} } from './routes'`] : []),
                   '',
                   ...body
                 ]
@@ -835,10 +1126,10 @@ elements:
                */
               function moduleOf(pattern: any, module: any, namespace: string,
               entities: string[], compositions: any[], shared: Set<string> = new
-              Set()): string[] {
+              Set(), routes: any[] = []): string[] {
                 // A module of the new form follows the contract of PLAT-1156 (G1, G2 of
                 // PLAT-1324); the old form is written as before (G6).
-                if (isNewForm(module)) return newModuleOf(pattern, module, namespace, entities, compositions, shared)
+                if (isNewForm(module)) return newModuleOf(pattern, module, namespace, shared)
                 const name = `${pattern.pascalOf(module.name)}Module`
                 const buttons = asList(module.buttons)
                   .filter((button: any) => typeof button.path === 'string' && button.path)
@@ -849,7 +1140,7 @@ elements:
                   })
                 const pages: string[][] = []
                 const route = asList(module.route)[0]
-                const routeLines = route ? routeOf(pattern, route, namespace, 2, pages) : []
+                const routeLines = route ? routeOf(pattern, route, namespace, 2, pages, routes, shared) : []
                 if (routeLines.length) routeLines[0] = `  route: ${routeLines[0].trimStart()}`
                 const body = [
                   ...pages.flat(),
@@ -896,7 +1187,8 @@ elements:
               /**
                * The type of a prop of a composition, after the vocation of its property:
                * the documents of an entity (`Client`, `Client[]`) and an event, a
-               * function that receives its value (G1 of PLAT-1046).
+               * function that receives its value (G1 of PLAT-1046); a zone, what the one
+               * who places the composition puts in it (PLAT-2660).
                */
               function propTypeOf(pattern: any, property: any): string {
                 const vocation = property.instanceOf?.name
@@ -905,6 +1197,7 @@ elements:
                 if (vocation === 'DocumentsProperty') return `${entityOf(property.entity)}${property.multiple ? '[]' : ''}`
                 if (vocation === 'EventProperty') return `(value?: ${entityOf(property.valueType)}) => unknown`
                 if (vocation === 'I18nTextProperty') return 'TranslationText'
+                if (vocation === 'ZoneProperty') return 'ReactNode'
                 if (isEntityProperty(property)) return `Schema<${shapeOf(property)}>`
                 if (vocation === 'NumberProperty') return 'number'
                 if (vocation === 'BooleanProperty') return 'boolean'
@@ -917,14 +1210,17 @@ elements:
               /**
                * The lines of `src/client/<Composition>.tsx` (G1 of PLAT-1046): a
                * component with a prop per property of the composition — the documents of
-               * an entity and an event optional —, which holds its states, computes its
+               * an entity, an event and a zone optional —, which holds its states, computes its
                * values (`heldOf`) and draws its content.
                */
               function compositionOf(pattern: any, composition: any, namespace:
-              string, compositions: any[], entities: string[]): string[] {
+              string, compositions: any[], entities: string[], routes: any[] =
+              [],
+
+              shared: Set<string> = new Set()): string[] {
                 const name = pattern.pascalOf(composition.name)
                 const properties: any[] = composition.properties ?? []
-                const optional = (p: any): boolean => ['DocumentsProperty', 'EventProperty'].includes(p.instanceOf?.name)
+                const optional = (p: any): boolean => ['DocumentsProperty', 'EventProperty', 'ZoneProperty'].includes(p.instanceOf?.name)
                 const props = properties.map((p: any) => `${pattern.camelOf(p.name)}${optional(p) ? '?' : ''}: ${propTypeOf(pattern, p)}`)
                 // One type parameter per entity: the component takes any schema, as
                 // `SchemaForm` does.
@@ -940,7 +1236,7 @@ elements:
                 const read: [string, string][] = properties
                   .filter((p: any) => !['EventProperty', 'ZoneProperty'].includes(p.instanceOf?.name))
                   .map((p: any) => [pattern.camelOf(p.name), propTypeOf(pattern, p)])
-                const held = heldOf(pattern, composition.content, `${name}Scope`, read, content)
+                const held = heldOf(pattern, composition.content, `${name}Scope`, read, content, '', routes, shared)
                 const text = [...props, ...held.types, ...held.constants, ...held.hooks, content].join('\n')
                 const types = [
                   ...(text.includes('TranslationText') ? ["import type { TranslationText } from '@kogitec/core/common'"] : []),
@@ -979,10 +1275,11 @@ elements:
               /**
                * The lines of `src/common/i18n.ts`: the texts the code names, in French
                * and in English, under the namespace of the application; a language
-               * left empty takes the other one's text (PLAT-712).
+               * left empty takes the other one's text (PLAT-712). With `forms`, those of
+               * `forms.tsx` too, which are the platform's (PLAT-2663).
                */
               function i18nOf(pattern: any, namespace: string, code: string,
-              roots: any[]): string[] {
+              roots: any[], forms = false): string[] {
                 const texts = new Map<string, any>()
                 for (const root of roots) {
                   for (const part of treeOf(root.content ?? root)) {
@@ -1001,6 +1298,7 @@ elements:
                     segments.slice(0, -1).forEach((s) => (node = node[s] ??= {}))
                     node[segments[segments.length - 1]] = value
                   }
+                  if (forms) root.forms = { ...root.forms, ...FORM_TEXTS[lang] }
                   return root
                 }
                 const render = (node: any, indent: number): string[] =>
@@ -1335,9 +1633,12 @@ elements:
                * one, the lines of before, byte for byte.
                */
               function clientMainOf(title: string, modules: string[], logo = '',
-              home?: { constant: string; file: string }, themes: { constant:
-              string; file: string }[] = [], defaultTheme?: string): string[] {
-                const imports = modules.map((name) => (home && home.file === name ? `import { ${name}, ${home.constant} } from './${name}'` : `import { ${name} } from './${name}'`))
+              home?: string, themes: { constant: string; file: string }[] = [],
+              defaultTheme?: string): string[] {
+                const imports = [
+                  ...modules.map((name) => `import { ${name} } from './${name}'`),
+                  ...(home ? [`import { ${home} } from './routes'`] : [])
+                ]
                 const themeImports = themes.map((theme) => `import { ${theme.constant} } from './themes/${theme.file}'`)
                 return [
                   "import { AuthGate } from '@kogitec/security/client'",
@@ -1357,7 +1658,7 @@ elements:
                   `      logo=${quoted(logo)}`,
                   '      i18n={i18n}',
                   `      modules={[${modules.join(', ')}]}`,
-                  ...(home ? [`      home={${home.constant}}`] : []),
+                  ...(home ? [`      home={${home}}`] : []),
                   ...(themes.length ? [`      themes={[${themes.map((theme) => theme.constant).join(', ')}]}`] : []),
                   ...(themes.length && defaultTheme ? [`      defaultTheme=${quoted(defaultTheme)}`] : []),
                   '    />',
@@ -1597,12 +1898,11 @@ elements:
                */
               function packageOf(name: string, extra?: [string, string][]):
               string[] {
-                // `themes` and `defaultTheme` of `Application` come with workbench 0.1.7
-                // (PLAT-1600), which asks core 3, schema 1.9, security 1.6 and socket 1.5:
-                // an application with a theme asks for the five together (PLAT-1601).
-                const platform = extra
-                  ? ['^3.0.0', '^1.9.0', '^1.6.0', '^1.5.0', '^0.1.7']
-                  : ['^2.0.0', '^1.8.0', '^1.5.4', '^1.4.4', '^0.1.6']
+                // The five of the same release, which ask one another: one of another release
+                // would install a second core, and the server would serve neither the sign-in
+                // nor the documents (PLAT-2660). schema 2 brings the changes of a form, which
+                // `forms.tsx` reads, and react-router the guard of a page (PLAT-2663).
+                const platform = ['^4.0.0', '^2.0.0', '^2.0.0', '^2.0.0', '^0.2.0']
                 const base: [string, string][] = [
                   ['@kogitec/core', platform[0]],
                   ['@kogitec/schema', platform[1]],
@@ -1611,6 +1911,7 @@ elements:
                   ['@kogitec/workbench', platform[4]],
                   ['react', '^19.2.4'],
                   ['react-dom', '^19.2.4'],
+                  ['react-router', '^8.3.0'],
                   ['tsx', '^4.22.4']
                 ]
                 const dependencies = extra ? [...base, ...extra].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : base
@@ -1779,6 +2080,1388 @@ elements:
               /** The lines of `src/server/main.ts`: the server of the minimal
               app. */
 
+              /** The texts of `forms.tsx`: those of the forms of the platform.
+              */
+
+              const FORM_TEXTS = {
+                fr: {
+                  changes_one: '{{count}} modification non enregistrée',
+                  changes_other: '{{count}} modifications non enregistrées',
+                  discardTitle: 'Abandonner les modifications ?',
+                  discardText_one: 'La modification sera perdue.',
+                  discardText_other: 'Les {{count}} modifications seront perdues.',
+                  discard: 'Abandonner',
+                  keepEditing: 'Continuer l’édition',
+                  leaveTitle: 'Quitter sans enregistrer ?',
+                  leave: 'Quitter',
+                  stay: 'Rester',
+                  remove: 'Retirer',
+                  open: 'Ouvrir',
+                  noItem: 'Aucun élément.',
+                  item: 'Élément {{rank}}'
+                },
+                en: {
+                  changes_one: '{{count}} unsaved change',
+                  changes_other: '{{count}} unsaved changes',
+                  discardTitle: 'Discard the changes?',
+                  discardText_one: 'The change will be lost.',
+                  discardText_other: 'The {{count}} changes will be lost.',
+                  discard: 'Discard',
+                  keepEditing: 'Keep editing',
+                  leaveTitle: 'Leave without saving?',
+                  leave: 'Leave',
+                  stay: 'Stay',
+                  remove: 'Remove',
+                  open: 'Open',
+                  noItem: 'No item.',
+                  item: 'Item {{rank}}'
+                }
+              }
+
+
+              /**
+               * The lines of `src/client/forms.tsx` (PLAT-2663): the form of a document, the
+               * count of its changes and its buttons, after `WebForm`, `LeaveGuard`,
+               * `WebFormChanges`, `WebButton` and the action « annuler les modifications » of
+               * the platform; its tabs and the table of its parts (PLAT-2668), after
+               * `WebFormTabs`, `WebFormTab`, `WebSubFormTable` and `SubFormCell`; the list of its
+               * parts with their form, and a part as a section (PLAT-2669), after
+               * `WebSubFormMasterDetail`, `WebSubFormSection`, `SubFormContent` and `WebSubForm`.
+               * All without what reads the model.
+               */
+              const formsFileOf = (namespace: string): string[] => [
+                '// The form of a document as the platform draws it: its unsaved changes, counted,',
+                '// put back or lost only once the person agrees, its tabs and its parts.',
+                '// Generated from the model: change the model, not this file.',
+                'import {',
+                '  Button, type ButtonProps, Column, type CoreDialogContentProps, CoreIcon, Tab, Table, type TableColumnProps, Tabs, Text,',
+                '  useDialog, useT',
+                "} from '@kogitec/core/client'",
+                'import {',
+                '  Box, Breadcrumbs, IconButton, Link, List, ListItem, ListItemButton, Switch, Tooltip, Typography',
+                "} from '@kogitec/core/client/mui'",
+                "import type { Style, TranslationText } from '@kogitec/core/common'",
+                'import {',
+                '  DefaultFormContext, DocFieldControl, DocRefValue, FieldDisplayValue, type FormContext, SchemaForm, SubFormContextProvider,',
+                '  type SubmittedForm, useFormContext',
+                "} from '@kogitec/schema/client'",
+                'import {',
+                '  DocFactory, DraftUtil, type FieldShape, type Infer, type NestedField, type Schema, SchemaUtil',
+                "} from '@kogitec/schema/common'",
+                'import {',
+                '  Children, createContext, type FocusEvent, isValidElement, type KeyboardEvent, type ReactElement, type ReactNode,',
+                '  type RefObject, useContext, useEffect, useMemo, useRef, useState',
+                "} from 'react'",
+                "import { useBlocker } from 'react-router'",
+                '',
+                "type OpenDialog = ReturnType<typeof useDialog>['openDialog']",
+                '',
+                '/** The form around a component, and whether it submits nothing for now. */',
+                'type Frame = SubmittedForm & { changes: number; submitClosed: boolean; document: FormContext<FieldShape> }',
+                '',
+                'const FrameContext = createContext<Frame | null>(null)',
+                '',
+                '/** A step in a document: the part of a link, or the one at `rank` when the link has several. */',
+                'type Segment = { name: string; rank?: number }',
+                '',
+                '/** An element opened by « Ouvrir »: where it is, from the form that holds the trail, and the components of its form. */',
+                'type Level = { path: readonly Segment[]; content: ReactNode }',
+                '',
+                '/**',
+                ' * Opens an element of a list inside the form of another one, in the place of that',
+                ' * form: set by the first list with its form for those it holds at any depth.',
+                ' */',
+                'const OpenLevelContext = createContext<((level: Level) => void) | null>(null)',
+                '',
+                '/** Where a component is, from the form that holds the trail. */',
+                'const PathContext = createContext<readonly Segment[]>([])',
+                '',
+                'const ChangesLost = ({ count, onSubmitted }: { count: number } & CoreDialogContentProps<boolean>): ReactElement => {',
+                '  useEffect(() => {',
+                '    onSubmitted(async () => true)',
+                '  }, [onSubmitted])',
+                `  return <Text text={{ key: '${namespace}:forms.discardText', options: { count } }} />`,
+                '}',
+                '',
+                '/** Asks before changes are lost: true on the button `submitText`, false when the dialog closes otherwise. */',
+                'const confirmChangesLost = (',
+                '  openDialog: OpenDialog,',
+                '  count: number,',
+                '  texts: { title: TranslationText; submitText: TranslationText; cancelText: TranslationText }',
+                '): Promise<boolean> =>',
+                '  new Promise<boolean>((resolve) => {',
+                '    openDialog<boolean>({',
+                '      ...texts,',
+                '      content: (props) => <ChangesLost count={count} {...props} />,',
+                '      onCancel: () => resolve(false)',
+                '    }).then(resolve, () => resolve(false))',
+                '  })',
+                '',
+                'const Guard = ({ onAsking }: { onAsking: (asking: boolean) => void }): null => {',
+                '  const { currentChanges } = useFormContext()',
+                '  const { openDialog } = useDialog()',
+                '  // Read when the person leaves, not when the form was last drawn: the route',
+                '  // opened right after « Enregistrer » is not held back.',
+                '  const blocker = useBlocker(',
+                '    ({ currentLocation, nextLocation }) => currentChanges() > 0 && currentLocation.pathname !== nextLocation.pathname',
+                '  )',
+                "  const blocked = blocker.state === 'blocked'",
+                '  // Asked once for each time the person leaves.',
+                '  useEffect(() => {',
+                '    if (!blocked) return',
+                '    onAsking(true)',
+                '    void confirmChangesLost(openDialog, currentChanges(), {',
+                `      title: '${namespace}:forms.leaveTitle',`,
+                `      submitText: '${namespace}:forms.leave',`,
+                `      cancelText: '${namespace}:forms.stay'`,
+                '    }).then((leaves) => {',
+                '      if (leaves) blocker.proceed?.()',
+                '      else blocker.reset?.()',
+                '      onAsking(false)',
+                '    })',
+                '  }, [blocked])',
+                '  useEffect(() => {',
+                '    const hold = (event: BeforeUnloadEvent): void => {',
+                '      if (currentChanges() > 0) event.preventDefault()',
+                '    }',
+                "    window.addEventListener('beforeunload', hold)",
+                "    return () => window.removeEventListener('beforeunload', hold)",
+                '  }, [currentChanges])',
+                '  return null',
+                '}',
+                '',
+                '/** Asks « Quitter sans enregistrer ? » before a page whose form has changes is left; there only while there are some. */',
+                'const LeaveGuard = (): ReactElement | null => {',
+                '  const { changes } = useFormContext()',
+                '  const [asking, setAsking] = useState(false)',
+                '  return changes > 0 || asking ? <Guard onAsking={setAsking} /> : null',
+                '}',
+                '',
+                '/** The form a composition holds, for what it does outside of the submission: none while it is not drawn. */',
+                'export const useFormHandle = (): RefObject<SubmittedForm | null> => useRef<SubmittedForm>(null)',
+                '',
+                'const FormFrame = ({',
+                '  handle,',
+                '  requiresChange,',
+                '  children',
+                '}: {',
+                '  handle?: RefObject<SubmittedForm | null>',
+                '  requiresChange: boolean',
+                '  children?: ReactNode',
+                '}): ReactElement => {',
+                '  const document = useFormContext()',
+                '  const { changes, currentChanges, markSaved, reset } = document',
+                '  useEffect(() => {',
+                '    if (!handle) return',
+                '    handle.current = { currentChanges, markSaved, reset }',
+                '    return () => {',
+                '      handle.current = null',
+                '    }',
+                '  }, [handle, currentChanges, markSaved, reset])',
+                '  return (',
+                '    <FrameContext.Provider',
+                '      value={{ changes, currentChanges, markSaved, reset, submitClosed: requiresChange && changes === 0, document }}>',
+                '      <OpenLevelContext.Provider value={null}>{children}</OpenLevelContext.Provider>',
+                '    </FrameContext.Provider>',
+                '  )',
+                '}',
+                '',
+                'type DocumentFormProps<Shape extends FieldShape> = {',
+                '  schema: Schema<Shape>',
+                '  /** The document it changes; a new one without it, or without its key. */',
+                '  document?: Infer<Schema<Shape>>',
+                '  /** How many times the state it reads was emptied: each one starts a new document. */',
+                '  emptied?: number',
+                '  /** A document already saved is submitted only once it has changed. */',
+                '  requiresChange?: boolean',
+                '  handle?: RefObject<SubmittedForm | null>',
+                '  style?: Style',
+                '  onSubmit?: (draft: Infer<Schema<Shape>>, form: SubmittedForm) => Promise<unknown>',
+                '  children?: ReactNode',
+                '}',
+                '',
+                '/**',
+                ' * The form of a document. Another document starts it again; the new document it',
+                ' * has just created keeps it, with what was typed while it was saving. A second',
+                ' * submission does nothing while the first one runs.',
+                ' */',
+                'export const DocumentForm = <Shape extends FieldShape>({',
+                '  schema,',
+                '  document,',
+                '  emptied = 0,',
+                '  requiresChange = false,',
+                '  handle,',
+                '  style,',
+                '  onSubmit,',
+                '  children',
+                '}: DocumentFormProps<Shape>): ReactElement => {',
+                '  // The same object while its content does not change: the draft is not replaced for nothing.',
+                '  const kept = useRef(document)',
+                '  if (JSON.stringify(kept.current) !== JSON.stringify(document)) kept.current = document',
+                '  const running = useRef(false)',
+                '  // The document this form created, and the key the form had before.',
+                '  const created = useRef<{ id: string; formKey: string }>(undefined)',
+                '  const keyOf = (doc: unknown): string | undefined => {',
+                '    const id = (doc as { _id?: unknown } | undefined)?._id',
+                "    return id === undefined || id === null || id === '' ? undefined : String(id)",
+                '  }',
+                '  const id = keyOf(document)',
+                '  const formKey = id === undefined ? `new:${emptied}` : created.current?.id === id ? created.current.formKey : id',
+                '  const closes = requiresChange && id !== undefined',
+                '  const submit = async (draft: Infer<Schema<Shape>>, form: SubmittedForm): Promise<void> => {',
+                '    if (running.current || (closes && !form.currentChanges())) return',
+                '    running.current = true',
+                '    try {',
+                '      await onSubmit?.(draft, {',
+                '        ...form,',
+                '        markSaved: (saved) => {',
+                '          const savedId = keyOf(saved)',
+                '          if (id === undefined && savedId) created.current = { id: savedId, formKey }',
+                '          form.markSaved(saved)',
+                '        }',
+                '      })',
+                '    } finally {',
+                '      running.current = false',
+                '    }',
+                '  }',
+                '  return (',
+                '    <SchemaForm',
+                '      key={formKey}',
+                '      schema={schema}',
+                '      entity={kept.current}',
+                '      controlComponent={DocFieldControl}',
+                '      quiet',
+                '      emptyTextIsMissing',
+                '      style={style}',
+                '      onSubmit={submit}>',
+                '      <LeaveGuard />',
+                '      <FormFrame handle={handle} requiresChange={closes}>',
+                '        {children}',
+                '      </FormFrame>',
+                '    </SchemaForm>',
+                '  )',
+                '}',
+                '',
+                '/** « 3 modifications non enregistrées », those of the form around; nothing when there is none. */',
+                'export const FormChanges = (): ReactElement | null => {',
+                '  const changes = useContext(FrameContext)?.changes',
+                `  return changes ? <Text text={{ key: '${namespace}:forms.changes', options: { count: changes } }} /> : null`,
+                '}',
+                '',
+                '/**',
+                ' * A button that submits the form around it, or puts its changes back (`resets`):',
+                ' * disabled when it would do nothing. `discard` asks « Abandonner les',
+                ' * modifications ? » when there are some, and gives false when the person keeps them.',
+                ' */',
+                'export const FormButton = ({',
+                '  resets = false,',
+                '  disabled,',
+                '  onClick,',
+                '  ...props',
+                "}: Omit<ButtonProps, 'onClick'> & {",
+                '  resets?: boolean',
+                '  onClick?: (discard: () => Promise<boolean>) => Promise<unknown>',
+                '}): ReactElement => {',
+                '  const form = useContext(FrameContext)',
+                '  const { openDialog } = useDialog()',
+                '  const discard = async (): Promise<boolean> => {',
+                '    if (!form) return false',
+                '    const count = form.currentChanges()',
+                '    if (!count) return true',
+                '    const agreed = await confirmChangesLost(openDialog, count, {',
+                `      title: '${namespace}:forms.discardTitle',`,
+                `      submitText: '${namespace}:forms.discard',`,
+                `      cancelText: '${namespace}:forms.keepEditing'`,
+                '    })',
+                '    if (agreed) form.reset()',
+                '    return agreed',
+                '  }',
+                "  const idle = (resets && form?.changes === 0) || (props.type === 'submit' && !!form?.submitClosed)",
+                '  return <Button {...props} disabled={disabled || idle} onClick={onClick && (() => onClick(discard))} />',
+                '}',
+                '',
+                '/** The link of the tab around a component: its table does not say « Lignes (3) » again. */',
+                'const TabLinkContext = createContext<string | undefined>(undefined)',
+                '',
+                'export type FormTabProps = {',
+                '  label: TranslationText',
+                '  /** The parts of the document the tab holds: it counts them, and their errors. */',
+                '  link?: string',
+                '  /** The fields the tab shows: it counts their errors. */',
+                '  fields?: string[]',
+                '  children?: ReactNode',
+                '}',
+                '',
+                '/** A tab of `FormTabs`: its components, one under the other. */',
+                'export const FormTab = ({ link, children }: FormTabProps): ReactElement => (',
+                '  <TabLinkContext.Provider value={link}>',
+                '    <Column>{children}</Column>',
+                '  </TabLinkContext.Provider>',
+                ')',
+                '',
+                '/**',
+                ' * The tabs of the form around, each a `FormTab`: how many parts the draft holds',
+                ' * under its link, and how many of its fields show an error. A submission the',
+                ' * validation refused opens the first tab with an error; the form then puts the',
+                ' * cursor in its first field with one.',
+                ' */',
+                'export const FormTabs = ({ style, children }: { style?: Style; children?: ReactNode }): ReactElement => {',
+                '  const form = useFormContext()',
+                '  const [chosen, setChosen] = useState(0)',
+                '  const [refusals, setRefusals] = useState(form.refusals)',
+                '  const tabs = Children.toArray(children)',
+                '    .filter((tab): tab is ReactElement<FormTabProps> => isValidElement(tab) && tab.type === FormTab)',
+                '    .map((tab) => {',
+                '      const { label, link, fields = [] } = tab.props',
+                '      const parts = link ? form.schema.fields[link] : undefined',
+                '      const several = !!link && !!parts && SchemaUtil.unwrap(parts).multiple',
+                '      return {',
+                '        tab,',
+                '        label,',
+                '        count: several ? asItems((form.draft as Item)[link]).length : undefined,',
+                '        errorCount: form.errorCountUnder([...(link ? [link] : []), ...fields])',
+                '      }',
+                '    })',
+                '  // Adjusted while drawing, not in an effect: the fields of the tab are on the',
+                '  // page when the form looks for the first one with an error.',
+                '  if (refusals !== form.refusals) {',
+                '    setRefusals(form.refusals)',
+                '    const faulty = tabs.findIndex(({ errorCount }) => errorCount > 0)',
+                '    if (faulty >= 0) setChosen(faulty)',
+                '  }',
+                '  return (',
+                '    <Tabs selected={chosen} onChange={setChosen} style={style}>',
+                '      {tabs.map(({ tab, label, count, errorCount }) => (',
+                '        <Tab key={tab.key} label={label} count={count} errorCount={errorCount}>',
+                '          {tab}',
+                '        </Tab>',
+                '      ))}',
+                '    </Tabs>',
+                '  )',
+                '}',
+                '',
+                '/** A part of the draft. */',
+                'type Item = Record<string, unknown>',
+                '',
+                'const NOTHING: Item = {}',
+                '',
+                'const asItems = (value: unknown): Item[] => (Array.isArray(value) ? value : [])',
+                '',
+                '/** « Lignes » for the link `lignes`, as the label of a field. */',
+                'const titleOf = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1)',
+                '',
+                '/** The message of the list itself, when the form shows its messages: at least one element when it is mandatory. */',
+                'const listMessage = (form: FormContext<FieldShape>, name: string): TranslationText | undefined => {',
+                '  const own = form.dirty ? form.errors?.find((error) => error.path === name)?.message : undefined',
+                "  const required = typeof own === 'object' && 'key' in own && own.key === 'errors.required'",
+                "  return required ? { key: 'errors.minItems', options: { min: 1, count: 1 } } : own",
+                '}',
+                '',
+                '/**',
+                ' * The messages shown in the elements of a list, those of the fields left',
+                ' * included: the ranks of the faulty elements, and the first message of each of',
+                ' * their fields, by `rank.field`.',
+                ' */',
+                'const shownMessages = (',
+                '  form: FormContext<FieldShape>,',
+                '  name: string',
+                '): { ranks: ReadonlySet<number>; messages: ReadonlyMap<string, TranslationText> } => {',
+                '  const ranks = new Set<number>()',
+                '  const messages = new Map<string, TranslationText>()',
+                '  for (const { path, message } of form.errors ?? []) {',
+                "    const [rank, field] = DraftUtil.pathUnder(path, name)?.split('.') ?? []",
+                '    if (!rank || (!form.dirty && !form.errorCountUnder(path))) continue',
+                '    ranks.add(Number(rank))',
+                "    const place = `${rank}.${field ?? ''}`",
+                '    if (!messages.has(place)) messages.set(place, message)',
+                '  }',
+                '  return { ranks, messages }',
+                '}',
+                '',
+                '/** The title and the count of a list, unless its tab has them, and the message of the list. */',
+                'const PartsHead = ({ name, count }: { name: string; count: number }): ReactElement => {',
+                '  const t = useT()',
+                '  const tabLink = useContext(TabLinkContext)',
+                '  const message = listMessage(useFormContext(), name)',
+                '  return (',
+                '    <>',
+                '      {tabLink === name ? null : (',
+                "        <Typography variant='subtitle1'>",
+                '          {titleOf(name)} ({count})',
+                '        </Typography>',
+                '      )}',
+                '      {message ? (',
+                "        <Typography variant='caption' color='error'>",
+                '          {t(message)}',
+                '        </Typography>',
+                '      ) : null}',
+                '    </>',
+                '  )',
+                '}',
+                '',
+                '/** The icon of a faulty element. */',
+                'const ErrorMark = (): ReactElement => {',
+                "  const label = useT()('general.error')",
+                '  return (',
+                "    <Box component='span' role='img' aria-label={label} title={label} sx={{ color: 'error.main', display: 'inline-flex' }}>",
+                "      <CoreIcon icon='mui:ErrorOutline' />",
+                '    </Box>',
+                '  )',
+                '}',
+                '',
+                '/** The bin at the end of the row of an element. */',
+                'const RowBin = ({ onClick }: { onClick: () => void }): ReactElement => {',
+                "  const label = useT()('actions.delete')",
+                '  return (',
+                "    <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>",
+                '      <IconButton',
+                "        size='small'",
+                "        color='error'",
+                '        title={label}',
+                '        aria-label={label}',
+                '        onClick={(event) => {',
+                '          event.stopPropagation()',
+                '          onClick()',
+                '        }}>',
+                "        <CoreIcon icon='mui:Delete' />",
+                '      </IconButton>',
+                '    </Box>',
+                '  )',
+                '}',
+                '',
+                '/** The columns of a table that names none: every field but a sub-document and a JSON value. */',
+                'const cellFields = (schema: Schema<FieldShape>): string[] =>',
+                '  Object.keys(schema.fields).filter((name) => {',
+                '    const field = schema.fields[name]',
+                '    const { kind } = SchemaUtil.unwrap(field).type',
+                "    return name !== '_id' && (SchemaUtil.isI18nString(field) || (kind !== 'nested' && kind !== 'json'))",
+                '  })',
+                '',
+                '/** Whether a field is changed in its cell: not a list of numbers or of dates, which a form shows read only too. */',
+                'const isCellEditable = (schema: Schema<FieldShape>, name: string): boolean => {',
+                '  const field = schema.fields[name]',
+                '  if (DocFactory.isRefStringType(field) || SchemaUtil.isI18nString(field)) return true',
+                '  const { type, multiple } = SchemaUtil.unwrap(field)',
+                "  if (type.kind === 'nested' || type.kind === 'json') return false",
+                "  return !multiple || type.kind === 'string' || type.kind === 'email'",
+                '}',
+                '',
+                '// What a person types in: a date picker has no text field but sections whose',
+                '// content is edited, and hides an input of its own.',
+                'const FIELDS = \'input:not([disabled]), textarea:not([disabled]), [contenteditable="true"]\'',
+                '',
+                '/** The fields of a part of the page the keyboard reaches, in their order. */',
+                'const fieldsIn = (container: HTMLElement): HTMLElement[] =>',
+                '  [...container.querySelectorAll<HTMLElement>(FIELDS)].filter(',
+                "    (field) => field.getAttribute('aria-hidden') !== 'true' && field.getAttribute('tabindex') !== '-1'",
+                '  )',
+                '',
+                '/** Puts the cursor in the first field, its text selected. */',
+                'const focusFirstField = (container: HTMLElement): void => {',
+                '  const field = fieldsIn(container)[0]',
+                '  field?.focus()',
+                '  if (field instanceof HTMLInputElement) field.select()',
+                '}',
+                '',
+                '// Focus moving into a window the control opened itself, the list of choices or',
+                '// the calendar, does not leave the cell.',
+                'const WINDOWS = \'[role="dialog"], .MuiPopover-root, .MuiPopper-root, .MuiAutocomplete-popper\'',
+                '',
+                'const HIDDEN = {',
+                "  position: 'absolute',",
+                '  width: 1,',
+                '  height: 1,',
+                "  overflow: 'hidden',",
+                "  clipPath: 'inset(50%)',",
+                "  whiteSpace: 'nowrap'",
+                '} as const',
+                '',
+                '// The control fits the cell, which has the border: no frame of its own, its',
+                '// label for screen readers only, its message in the tooltip of the cell.',
+                'const CONTROL_SX = {',
+                "  '& .MuiOutlinedInput-notchedOutline, & .MuiPickersOutlinedInput-notchedOutline, & .MuiFormHelperText-root': {",
+                "    display: 'none'",
+                '  },',
+                "  '& .MuiInputLabel-root': HIDDEN,",
+                "  '& .MuiInputBase-root, & .MuiInputBase-root.Mui-focused, & .MuiPickersInputBase-root': {",
+                "    boxShadow: 'none',",
+                "    backgroundColor: 'transparent',",
+                "    fontSize: 'inherit'",
+                '  },',
+                "  '& .MuiFormControl-root, & .MuiAutocomplete-root': { width: '100%' }",
+                '} as const',
+                '',
+                '// The bar on the left of a value that is not the one saved.',
+                'const CHANGED_BAR = {',
+                "  '&::before': {",
+                '    content: \'""\',',
+                "    position: 'absolute',",
+                '    insetBlock: 0,',
+                '    left: 0,',
+                '    width: 3,',
+                "    bgcolor: 'primary.main',",
+                '    zIndex: 1,',
+                "    pointerEvents: 'none'",
+                '  }',
+                '} as const',
+                '',
+                '/**',
+                ' * The control of a field of the document, or of the part around it. A field whose',
+                ' * value is not the one saved bears a bar on its left, drawn over the control:',
+                ' * nothing moves when it shows.',
+                ' */',
+                'export const FormField = ({ name }: { name: string }): ReactElement => {',
+                '  const changed = useFormContext().isChanged(name)',
+                '  return (',
+                '    <Box',
+                '      data-changed={changed || undefined}',
+                '      sx={{',
+                "        position: 'relative',",
+                "        display: 'flex',",
+                "        flexDirection: 'column',",
+                '        // In a row, its share of the width, as a control without this box.',
+                "        width: '100%',",
+                '        minWidth: 0,',
+                '        ...(changed && CHANGED_BAR)',
+                '      }}>',
+                '      <DocFieldControl name={name} />',
+                '    </Box>',
+                '  )',
+                '}',
+                '',
+                'type PartCellProps = {',
+                '  /** The form whose list holds the element at `rank`. */',
+                '  form: FormContext<FieldShape>',
+                '  list: string',
+                '  rank: number',
+                '  schema: Schema<FieldShape>',
+                '  field: string',
+                '  value: unknown',
+                '  editable: boolean',
+                '  open: boolean',
+                '  changed: boolean',
+                '  message?: TranslationText',
+                '  onOpen: () => void',
+                '  /** The cursor left the cell: its value is validated. */',
+                '  onLeave: () => void',
+                '  /** Escape: the value the cell had when it opened is back. */',
+                '  onCancel: (before: unknown) => void',
+                '  /** After Enter or Tab; false when there is no cell after this one. */',
+                '  onNext: () => boolean',
+                '  /** A yes-or-no value, changed by a click. */',
+                '  onToggle: (value: boolean) => void',
+                '}',
+                '',
+                '/**',
+                ' * A cell of the table of a composition. It shows its value; a click, or the',
+                ' * keyboard that reaches it, puts the control of the field in its place. Enter and',
+                ' * Tab go to the next cell, Escape gives the value back. A yes-or-no value is a',
+                ' * switch. With an error that shows, its border is red and its tooltip has the',
+                ' * message; a refused submission finds it by `aria-invalid` and opens it.',
+                ' */',
+                'const PartCell = ({',
+                '  form,',
+                '  list,',
+                '  rank,',
+                '  schema,',
+                '  field,',
+                '  value,',
+                '  editable,',
+                '  open,',
+                '  changed,',
+                '  message,',
+                '  onOpen,',
+                '  onLeave,',
+                '  onCancel,',
+                '  onNext,',
+                '  onToggle',
+                '}: PartCellProps): ReactElement => {',
+                '  const t = useT()',
+                '  const box = useRef<HTMLDivElement>(null)',
+                '  const before = useRef<unknown>(undefined)',
+                '  // Escape keeps the cursor on the cell, without opening it again.',
+                '  const cancelled = useRef(false)',
+                '',
+                '  // The value the cell had when it opened, not the one typed since.',
+                '  useEffect(() => {',
+                '    if (!open || !box.current) return',
+                '    before.current = value',
+                '    focusFirstField(box.current)',
+                '  }, [open])',
+                '',
+                '  const declared = schema.fields[field]',
+                '  const { type, multiple } = SchemaUtil.unwrap(declared)',
+                "  const toggles = type.kind === 'boolean' && !multiple",
+                '  const label = t(SchemaUtil.getFieldLabelKey(schema, field) as TranslationText)',
+                '  const closed = editable && !open && !toggles',
+                '',
+                '  const onFocus = (event: FocusEvent): void => {',
+                '    if (cancelled.current) {',
+                '      cancelled.current = false',
+                '      return',
+                '    }',
+                '    if (toggles ? !open : closed && event.target === box.current) onOpen()',
+                '  }',
+                '',
+                '  const onBlur = (event: FocusEvent): void => {',
+                '    if (!open) return',
+                '    const to = event.relatedTarget as HTMLElement | null',
+                '    if (to && box.current?.contains(to)) return',
+                '    const opened = to?.closest(WINDOWS)',
+                '    if (opened && !opened.contains(box.current)) return',
+                '    onLeave()',
+                '  }',
+                '',
+                '  // The keys of a window the control opened reach the cell through React though',
+                '  // the window is elsewhere in the page: they are its own.',
+                '  const isInside = (event: KeyboardEvent): boolean => !!box.current?.contains(event.target as Node)',
+                '',
+                '  // A date field submits its form by itself on Enter: the cell takes the key',
+                '  // before it.',
+                '  const onKeyDownCapture = (event: KeyboardEvent): void => {',
+                "    if (!open || event.key !== 'Enter' || !isInside(event)) return",
+                "    if ((event.target as HTMLElement).getAttribute('contenteditable') !== 'true') return",
+                '    event.preventDefault()',
+                '    event.stopPropagation()',
+                '    onNext()',
+                '  }',
+                '',
+                '  const onKeyDown = (event: KeyboardEvent): void => {',
+                '    if (event.defaultPrevented || event.nativeEvent.isComposing || !isInside(event)) return',
+                '    if (closed) {',
+                "      if (event.key !== 'Enter' && event.key !== ' ') return",
+                '      event.preventDefault()',
+                '      onOpen()',
+                '      return',
+                '    }',
+                '    if (!open || !box.current) return',
+                "    if (event.key === 'Escape' && !toggles) {",
+                '      event.preventDefault()',
+                '      event.stopPropagation()',
+                '      cancelled.current = true',
+                '      box.current.focus()',
+                '      onCancel(before.current)',
+                '      return',
+                '    }',
+                "    const tab = event.key === 'Tab' && !event.shiftKey",
+                "    if (event.key !== 'Enter' && !tab) return",
+                '    // A text in two languages has two fields, a date several parts: Tab goes',
+                '    // through them first.',
+                '    const fields = fieldsIn(box.current)',
+                '    const at = fields.indexOf(event.target as HTMLElement)',
+                '    if (tab && at >= 0 && at < fields.length - 1) return',
+                '    // Enter never submits the form from a cell. Tab leaves the table after its',
+                '    // last cell.',
+                '    const moved = onNext()',
+                '    if (moved || !tab) event.preventDefault()',
+                '  }',
+                '',
+                '  const content = toggles ? (',
+                '    <Switch',
+                "      size='small'",
+                '      checked={!!value}',
+                '      disabled={!editable}',
+                '      onChange={(_event, checked) => onToggle(checked)}',
+                "      slotProps={{ input: { 'aria-label': label, 'aria-invalid': !!message || undefined } }}",
+                '    />',
+                '  ) : open ? (',
+                '    <DefaultFormContext.Provider value={form}>',
+                '      <SubFormContextProvider name={list} index={rank}>',
+                '        <Box sx={{ flexGrow: 1, minWidth: 0, ...CONTROL_SX }}>',
+                '          <DocFieldControl name={field} />',
+                '        </Box>',
+                '      </SubFormContextProvider>',
+                '    </DefaultFormContext.Provider>',
+                '  ) : (',
+                '    <>',
+                '      {editable ? (',
+                "        <Box component='span' sx={HIDDEN}>",
+                '          {label}',
+                '        </Box>',
+                '      ) : null}',
+                "      <Box component='span' sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>",
+                '        {DocFactory.isRefStringType(declared) ? (',
+                '          <DocRefValue field={declared} value={value} />',
+                '        ) : (',
+                '          <FieldDisplayValue schema={schema} name={field} value={value as never} />',
+                '        )}',
+                '      </Box>',
+                '    </>',
+                '  )',
+                '',
+                '  return (',
+                "    <Tooltip title={message ? t(message) : ''} describeChild>",
+                '      <Box',
+                '        ref={box}',
+                "        role={closed ? 'button' : undefined}",
+                '        tabIndex={closed ? 0 : -1}',
+                '        aria-invalid={(closed && !!message) || undefined}',
+                '        data-changed={changed || undefined}',
+                '        onFocus={onFocus}',
+                '        onBlur={onBlur}',
+                '        onKeyDownCapture={onKeyDownCapture}',
+                '        onKeyDown={onKeyDown}',
+                '        sx={{',
+                "          position: 'relative',",
+                "          display: 'flex',",
+                "          alignItems: 'center',",
+                '          // The whole cell, over its padding.',
+                '          marginX: -2,',
+                '          marginY: -0.75,',
+                '          paddingX: open && !toggles ? 0.25 : 2,',
+                '          minHeight: 44,',
+                "          cursor: closed ? 'text' : undefined,",
+                "          outline: 'none',",
+                '          boxShadow: (theme) =>',
+                '            message',
+                '              ? `inset 0 0 0 2px ${theme.palette.error.main}`',
+                '              : open && !toggles',
+                '                ? `inset 0 0 0 2px ${theme.palette.primary.main}`',
+                "                : 'none',",
+                "          '&:focus-visible': { boxShadow: (theme) => `inset 0 0 0 2px ${theme.palette.primary.main}` },",
+                '          ...(changed && CHANGED_BAR)',
+                '        }}>',
+                '        {content}',
+                '      </Box>',
+                '    </Tooltip>',
+                '  )',
+                '}',
+                '',
+                '/** A row of the table: an element of the draft, or the empty line, at the rank its element would have. */',
+                'type Line = { rank: number; item: Item }',
+                'type Place = { rank: number; field: string }',
+                '',
+                '/** Something was entered: a field emptied again is not an element. */',
+                'const isFilled = (item: Item): boolean =>',
+                '  Object.values(item).some(',
+                "    (value) => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length)",
+                '  )',
+                '',
+                '/**',
+                ' * The parts the document holds under the link `name`, in a table whose cells are',
+                ' * changed in place: one column per field of `fields`, every field without it.',
+                ' * - What is typed in the last line, empty, makes an element once validated, by',
+                ' *   Enter, by Tab or by leaving the cell; a new empty line then follows.',
+                ' * - The bin of a line removes its element, without confirmation.',
+                ' * - The line of a faulty element has the error icon.',
+                ' * All is written in the draft of the form and leaves with its submission.',
+                ' */',
+                'export const SubFormTable = ({',
+                '  name,',
+                '  fields: shown,',
+                '  style',
+                '}: {',
+                '  name: string',
+                '  fields?: string[]',
+                '  style?: Style',
+                '}): ReactElement => {',
+                '  const form = useFormContext()',
+                '  const { schema } = SchemaUtil.unwrap(form.schema.fields[name]).type as NestedField<FieldShape>',
+                '  const closed = !!form.disabled',
+                '  const fields = shown?.filter((field) => field in schema.fields) ?? cellFields(schema)',
+                '  const editable = fields.filter((field) => isCellEditable(schema, field))',
+                '',
+                '  const written = (form.draft as Item)[name]',
+                '  const before = (form.saved as Item | undefined)?.[name]',
+                '  const rows = useMemo(() => asItems(written), [written])',
+                '  const saved = useMemo(() => asItems(before), [before])',
+                '  const pairs = useMemo(() => DraftUtil.pairParts(schema, rows, saved), [schema, rows, saved])',
+                '  const { ranks, messages } = shownMessages(form, name)',
+                '',
+                '  const [open, setOpen] = useState<Place>()',
+                '  // What the empty line holds until it is validated; the ref is what a control',
+                '  // wrote in the event that leaves it.',
+                '  const [empty, setEmpty] = useState<Item>(NOTHING)',
+                '  const typed = useRef<Item>(NOTHING)',
+                '  const keep = (item: Item): void => {',
+                '    typed.current = item',
+                '    setEmpty(item)',
+                '  }',
+                '',
+                '  // Ctrl+S in the empty line: its element is in the draft at the next drawing,',
+                '  // whose form is submitted.',
+                '  const [saving, setSaving] = useState(false)',
+                '  useEffect(() => {',
+                '    if (!saving) return',
+                '    setSaving(false)',
+                '    void form.submit()',
+                '  }, [saving, form])',
+                '',
+                '  const write = (items: Item[]): void => {',
+                '    void form.setValue(name as never, items as never)',
+                '  }',
+                '',
+                '  // The element the empty line holds enters the draft.',
+                '  const create = (field: string, item = typed.current): boolean => {',
+                '    if (!isFilled(item)) return false',
+                '    keep(NOTHING)',
+                '    write([...rows, item])',
+                '    form.markTouched(`${name}.${rows.length}.${field}`)',
+                '    return true',
+                '  }',
+                '',
+                '  const leave = ({ rank, field }: Place): void => {',
+                '    if (rank === rows.length) create(field)',
+                '    else form.markTouched(`${name}.${rank}.${field}`)',
+                '    setOpen((now) => (now?.rank === rank && now.field === field ? undefined : now))',
+                '  }',
+                '',
+                '  const next = ({ rank, field }: Place): boolean => {',
+                '    const created = rank === rows.length && isFilled(typed.current)',
+                '    const last = created ? rank + 1 : rows.length',
+                '    const after = editable[editable.indexOf(field) + 1]',
+                '    const place = after ? { rank, field: after } : { rank: rank + 1, field: editable[0] }',
+                '    if (place.rank > last) return false',
+                '    // The control validates what it holds when the cursor leaves it.',
+                '    const focused = document.activeElement as HTMLElement | null',
+                '    focused?.blur()',
+                '    setOpen(place)',
+                '    return true',
+                '  }',
+                '',
+                '  const set = ({ rank, field }: Place, value: unknown): void =>',
+                '    write(',
+                '      rows.map((row, at) => {',
+                '        if (at !== rank) return row',
+                '        const { [field]: _old, ...others } = row',
+                '        return value === undefined ? others : { ...row, [field]: value }',
+                '      })',
+                '    )',
+                '',
+                '  // The empty line is a list of its own: its controls write there.',
+                '  const lineForm: FormContext<FieldShape> = {',
+                '    ...form,',
+                '    draft: { ...form.draft, [name]: [...rows, empty] },',
+                '    setValue: async (_list, items) => keep(asItems(items)[rows.length] ?? NOTHING),',
+                '    markTouched: () => {}',
+                '  }',
+                '',
+                '  const lines: Line[] = rows.map((item, rank) => ({ rank, item }))',
+                '  if (!closed && editable.length) lines.push({ rank: rows.length, item: empty })',
+                '',
+                '  const columns: TableColumnProps<Line>[] = [',
+                '    {',
+                "      name: 'subFormError',",
+                '      defaultWidth: 40,',
+                '      fix: true,',
+                '      render: ({ rank }) => (ranks.has(rank) ? <ErrorMark /> : null)',
+                '    },',
+                '    ...fields.map(',
+                '      (field): TableColumnProps<Line> => ({',
+                '        name: field,',
+                '        title: SchemaUtil.getFieldLabelKey(schema, field) as TranslationText,',
+                '        render: ({ rank, item }) => {',
+                '          const place = { rank, field }',
+                '          const isEmptyLine = rank === rows.length',
+                '          const pair = pairs[rank]',
+                '          const own = pair === undefined ? NOTHING : saved[pair]',
+                '          return (',
+                '            <PartCell',
+                '              form={isEmptyLine ? lineForm : form}',
+                '              list={name}',
+                '              rank={rank}',
+                '              schema={schema}',
+                '              field={field}',
+                '              value={item[field]}',
+                '              editable={!closed && editable.includes(field)}',
+                '              open={open?.rank === rank && open.field === field}',
+                '              changed={!isEmptyLine && DraftUtil.countFieldChanges(schema.fields[field], item[field], own[field]) > 0}',
+                '              message={messages.get(`${rank}.${field}`)}',
+                '              onOpen={() => setOpen(place)}',
+                '              onLeave={() => leave(place)}',
+                '              onCancel={(value) => {',
+                '                if (isEmptyLine) keep(NOTHING)',
+                '                else set(place, value)',
+                '                setOpen(undefined)',
+                '              }}',
+                '              onNext={() => next(place)}',
+                '              onToggle={(value) => {',
+                '                if (isEmptyLine) create(field, { ...typed.current, [field]: value })',
+                '                else set(place, value)',
+                '              }}',
+                '            />',
+                '          )',
+                '        }',
+                '      })',
+                '    ),',
+                '    {',
+                "      name: 'subFormDelete',",
+                '      defaultWidth: 56,',
+                '      fix: true,',
+                '      render: ({ rank }) =>',
+                '        closed || rank === rows.length ? null : (',
+                '          <RowBin',
+                '            onClick={() => {',
+                '              setOpen(undefined)',
+                '              write(rows.filter((_row, at) => at !== rank))',
+                '            }}',
+                '          />',
+                '        )',
+                '    }',
+                '  ]',
+                '',
+                '  const onKeyDown = (event: KeyboardEvent): void => {',
+                "    if (!(event.ctrlKey || event.metaKey) || event.key !== 's') return",
+                '    if (open?.rank !== rows.length || !create(open.field)) return',
+                '    // The form would submit the draft without the element.',
+                '    event.preventDefault()',
+                '    event.stopPropagation()',
+                '    setSaving(true)',
+                '  }',
+                '',
+                '  return (',
+                '    <Column style={style}>',
+                '      <PartsHead name={name} count={rows.length} />',
+                "      <Box onKeyDown={onKeyDown} sx={{ '& .MuiTableContainer-root': { maxHeight: '60vh' } }}>",
+                '        {/* No line is chosen: a click opens a cell. */}',
+                "        <Table columns={columns} rows={lines} getRowKey={({ rank }) => String(rank)} selectedKey='' />",
+                '      </Box>',
+                '    </Column>',
+                '  )',
+                '}',
+                '',
+                '/** The name of an entity in words: « Ligne de commande » for `LigneDeCommande`. */',
+                'const entityLabel = (schema: Schema<FieldShape>): string =>',
+                '  (schema.meta()?.name ?? schema.name).replace(',
+                '    /([\\p{Ll}\\d])(\\p{Lu})/gu,',
+                '    (_match, before: string, after: string) => `${before} ${after.toLowerCase()}`',
+                '  )',
+                '',
+                '/** The label of an element: its first mandatory text field, or its first text field; nothing when it is empty. */',
+                'const itemLabelOf = (schema: Schema<FieldShape>, item: Readonly<Item>): string | undefined => {',
+                '  const texts = Object.entries(schema.fields).flatMap(([name, field]) => {',
+                "    if (name === '_id' || DocFactory.isRefStringType(field)) return []",
+                '    const { type, multiple, optional } = SchemaUtil.unwrap(field)',
+                "    return (type.kind === 'string' || type.kind === 'email') && !multiple ? [{ name, optional }] : []",
+                '  })',
+                '  const field = texts.find(({ optional }) => !optional) ?? texts[0]',
+                '  const value = field ? item[field.name] : undefined',
+                "  return typeof value === 'string' && value.trim() ? value : undefined",
+                '}',
+                '',
+                '/** The schema of the parts under a link. */',
+                'const partSchemaOf = (schema: Schema<FieldShape>, name: string): Schema<FieldShape> =>',
+                '  (SchemaUtil.unwrap(schema.fields[name]).type as NestedField<FieldShape>).schema',
+                '',
+                '/** Whether a draft still has the element at the end of a path. */',
+                'const hasItem = (draft: unknown, path: readonly Segment[]): boolean => {',
+                '  let at = draft',
+                '  return path.every(({ name, rank }) => {',
+                '    const value = (at as Item | undefined)?.[name]',
+                '    at = rank === undefined ? value : asItems(value)[rank]',
+                '    // A single part may be missing: typing a value creates it.',
+                '    return rank === undefined || at !== undefined',
+                '  })',
+                '}',
+                '',
+                '/** The same draft without the element at the end of a path. */',
+                'const without = (draft: unknown, path: readonly Segment[]): Item => {',
+                '  const values = (draft ?? {}) as Item',
+                '  const [{ name, rank }, ...rest] = path',
+                '  if (rank === undefined) return { ...values, [name]: without(values[name], rest) }',
+                '  const items = asItems(values[name])',
+                '  return {',
+                '    ...values,',
+                '    [name]: rest.length',
+                '      ? items.map((item, at) => (at === rank ? without(item, rest) : item))',
+                '      : items.filter((_item, at) => at !== rank)',
+                '  }',
+                '}',
+                '',
+                'type PartsProps = { name: string; style?: Style; children?: ReactNode }',
+                '',
+                '/** The parts a form shows, in the components it was given, but not those of a part. */',
+                'const partsIn = (node: unknown): ReactElement<PartsProps>[] => {',
+                '  if (Array.isArray(node)) return node.flatMap(partsIn)',
+                '  if (!isValidElement<PartsProps>(node)) return []',
+                '  if (node.type === SubForm || node.type === SubFormMasterDetail || node.type === SubFormTable) return [node]',
+                '  return Object.values(node.props).flatMap(partsIn)',
+                '}',
+                '',
+                '/** The components of the form of the element at the end of a path, from those of the first one. */',
+                'const contentAt = (content: ReactNode, path: readonly Segment[]): ReactNode =>',
+                '  path.reduce<ReactNode>(',
+                '    (at, { name }) => partsIn(at).find(({ props }) => props.name === name)?.props.children,',
+                '    content',
+                '  )',
+                '',
+                '/** The elements to open to see one error, from its path below the element whose form is `content`. */',
+                'const levelsToError = (content: ReactNode, error: readonly string[], path: readonly Segment[]): Level[] => {',
+                '  const [name, ...rest] = error',
+                '  const inner = partsIn(content).find(({ props }) => props.name === name)',
+                '  // A table shows its errors itself.',
+                '  if (!inner || inner.type === SubFormTable) return []',
+                '  const { children } = inner.props',
+                '  if (inner.type === SubForm) return levelsToError(children, rest, [...path, { name }])',
+                '  const rank = Number(rest[0])',
+                '  // The list itself is faulty, not one of its elements.',
+                '  if (!rest.length || Number.isNaN(rank)) return []',
+                '  const at = [...path, { name, rank }]',
+                '  return [{ path: at, content: children }, ...levelsToError(children, rest.slice(1), at)]',
+                '}',
+                '',
+                '/**',
+                ' * The elements a refused submission opens under the one at `path`: down to the',
+                ' * first whose own fields have an error, which are above its lists.',
+                ' */',
+                'const levelsTo = (content: ReactNode, errors: readonly string[], path: readonly Segment[]): Level[] => {',
+                "  let trails = errors.map((error) => levelsToError(content, error.split('.'), path))",
+                '  const levels: Level[] = []',
+                '  while (trails.length && trails.every((trail) => trail[levels.length])) {',
+                '    const next = trails[0][levels.length]',
+                '    const key = JSON.stringify(next.path)',
+                '    trails = trails.filter((trail) => JSON.stringify(trail[levels.length].path) === key)',
+                '    levels.push(next)',
+                '  }',
+                '  return levels',
+                '}',
+                '',
+                'const Descend = ({ path, children }: { path: readonly Segment[]; children?: ReactNode }): ReactElement => {',
+                '  const [first, ...rest] = path',
+                '  return first ? (',
+                '    <SubFormContextProvider name={first.name} index={first.rank}>',
+                '      <Descend path={rest}>{children}</Descend>',
+                '    </SubFormContextProvider>',
+                '  ) : (',
+                '    <Column>{children}</Column>',
+                '  )',
+                '}',
+                '',
+                '/** Its components, one under the other, on the part of the draft of `form` at the end of `path`. */',
+                'const PartContent = ({',
+                '  form,',
+                '  path,',
+                '  children',
+                '}: {',
+                '  form: FormContext<FieldShape>',
+                '  path: readonly Segment[]',
+                '  children?: ReactNode',
+                '}): ReactElement => {',
+                '  const around = useContext(PathContext)',
+                '  return (',
+                '    <DefaultFormContext.Provider value={form}>',
+                '      <PathContext.Provider value={[...around, ...path]}>',
+                '        <TabLinkContext.Provider value={undefined}>',
+                '          <Descend path={path}>{children}</Descend>',
+                '        </TabLinkContext.Provider>',
+                '      </PathContext.Provider>',
+                '    </DefaultFormContext.Provider>',
+                '  )',
+                '}',
+                '',
+                '/** The only part the document holds under the link `name`, as a section: typing a value creates it. */',
+                'export const SubForm = ({ name, style, children }: PartsProps): ReactElement => {',
+                '  const t = useT()',
+                '  const form = useFormContext()',
+                '  const message = form.dirty ? form.errors?.find((error) => error.path === name)?.message : undefined',
+                '  return (',
+                '    <Column style={style}>',
+                "      <Typography variant='subtitle1'>{titleOf(name)}</Typography>",
+                '      {message ? (',
+                "        <Typography variant='caption' color='error'>",
+                '          {t(message)}',
+                '        </Typography>',
+                '      ) : null}',
+                '      <PartContent form={form} path={[{ name }]}>',
+                '        {children}',
+                '      </PartContent>',
+                '    </Column>',
+                '  )',
+                '}',
+                '',
+                '/** The label of an element in its list, cut when it lacks room, or « Élément n », then the icon of a faulty one. */',
+                'const ItemLabel = ({',
+                '  schema,',
+                '  item,',
+                '  rank,',
+                '  faulty',
+                '}: {',
+                '  schema: Schema<FieldShape>',
+                '  item: Item',
+                '  rank: number',
+                '  faulty: boolean',
+                '}): ReactElement => {',
+                '  const t = useT()',
+                '  return (',
+                '    <>',
+                "      <Typography variant='body2' noWrap sx={{ flexGrow: 1 }}>",
+                `        {itemLabelOf(schema, item) ?? t({ key: '${namespace}:forms.item', options: { rank: rank + 1 } })}`,
+                '      </Typography>',
+                '      {faulty ? <ErrorMark /> : null}',
+                '    </>',
+                '  )',
+                '}',
+                '',
+                'const NoItem = (): ReactElement => (',
+                "  <Typography variant='body2' color='text.secondary'>",
+                `    {useT()('${namespace}:forms.noItem')}`,
+                '  </Typography>',
+                ')',
+                '',
+                '/**',
+                ' * A list inside the form of an element: the labels of its elements, « Ouvrir » for',
+                ' * each and « Ajouter ». Either opens the element in the place of the form around,',
+                ' * by the first list, which holds the trail.',
+                ' */',
+                'const PartsSection = ({',
+                '  name,',
+                '  style,',
+                '  openLevel,',
+                '  children',
+                '}: PartsProps & { openLevel: (level: Level) => void }): ReactElement => {',
+                '  const form = useFormContext()',
+                '  const path = useContext(PathContext)',
+                '  const schema = partSchemaOf(form.schema, name)',
+                '  const { ranks } = shownMessages(form, name)',
+                '  const rows = asItems((form.draft as Item)[name])',
+                '  const open = (rank: number): void => openLevel({ path: [...path, { name, rank }], content: children })',
+                '  const add = (): void => {',
+                '    if (form.disabled) return',
+                '    void form.setValue(name as never, [...rows, {}] as never)',
+                '    open(rows.length)',
+                '  }',
+                '  return (',
+                '    <Column style={style}>',
+                '      <PartsHead name={name} count={rows.length} />',
+                '      {rows.length ? (',
+                '        <List dense disablePadding aria-label={titleOf(name)}>',
+                '          {rows.map((row, rank) => (',
+                '            <ListItem key={rank} divider sx={{ gap: 1 }}>',
+                "              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexGrow: 1, minWidth: 0 }}>",
+                '                <ItemLabel schema={schema} item={row} rank={rank} faulty={ranks.has(rank)} />',
+                '              </Box>',
+                `              <Button text='${namespace}:forms.open' onClick={() => open(rank)} />`,
+                '            </ListItem>',
+                '          ))}',
+                '        </List>',
+                '      ) : (',
+                '        <NoItem />',
+                '      )}',
+                "      <Box sx={{ alignSelf: 'flex-start' }}>",
+                "        <Button text='actions.add' icon='mui:Add' variant='outlined' disabled={form.disabled} onClick={add} />",
+                '      </Box>',
+                '    </Column>',
+                '  )',
+                '}',
+                '',
+                'const PartsMasterDetail = ({ name, style, children }: PartsProps): ReactElement => {',
+                '  const form = useFormContext()',
+                '  const document = useContext(FrameContext)?.document',
+                '  const schema = partSchemaOf(form.schema, name)',
+                '  const { ranks } = shownMessages(form, name)',
+                '  const firstFaulty = ranks.size ? Math.min(...ranks) : undefined',
+                '  // The elements opened from the first faulty one down to its error.',
+                '  const toError = (): Level[] => {',
+                '    if (firstFaulty === undefined) return []',
+                '    const place = `${name}.${firstFaulty}`',
+                '    const errors = (form.errors ?? []).flatMap(({ path }) => DraftUtil.pathUnder(path, place) || [])',
+                '    return levelsTo(children, errors, [{ name, rank: firstFaulty }])',
+                '  }',
+                '',
+                '  const [kept, setChosen] = useState((form.refusals ? firstFaulty : undefined) ?? 0)',
+                '  // The elements opened from the one chosen, each inside the one before.',
+                '  const [opened, setOpened] = useState<readonly Level[]>(() => (form.refusals ? toError() : []))',
+                '  // Adjusted while drawing, not in an effect: the fields of the element are on the',
+                '  // page when the form looks for the first one with an error.',
+                '  const [refusals, setRefusals] = useState(form.refusals)',
+                '  if (refusals !== form.refusals) {',
+                '    setRefusals(form.refusals)',
+                '    if (firstFaulty !== undefined) {',
+                '      setChosen(firstFaulty)',
+                '      setOpened(toError())',
+                '    }',
+                '  }',
+                '  // Counted, so that the element that takes the place of the one removed has',
+                '  // controls of its own.',
+                '  const [removed, setRemoved] = useState(0)',
+                '  // Counted at each element added or opened: the cursor goes in its first field.',
+                '  const [entered, setEntered] = useState(0)',
+                '  const enter = (): void => setEntered((count) => count + 1)',
+                '  const detail = useRef<HTMLDivElement>(null)',
+                '  useEffect(() => {',
+                '    if (entered && detail.current) focusFirstField(detail.current)',
+                '  }, [entered])',
+                '  const list = useRef<HTMLUListElement>(null)',
+                '',
+                '  const rows = asItems((form.draft as Item)[name])',
+                '  const chosen = Math.min(kept, rows.length - 1)',
+                '',
+                '  // Adjusted while drawing: an element that is gone, by another drawing of the',
+                '  // list or by « Annuler », closes with those it holds.',
+                '  const gone = opened.findIndex((level) => !hasItem(form.draft, level.path))',
+                '  const levels = gone < 0 ? opened : opened.slice(0, gone)',
+                '  if (gone >= 0) setOpened(levels)',
+                '  const last = levels.at(-1)',
+                '  const path = last?.path ?? [{ name, rank: chosen }]',
+                '  // As the page draws it now; as it was opened when a card holds it.',
+                '  const content = last ? contentAt(children, last.path.slice(1)) ?? last.content : children',
+                '',
+                '  const choose = (rank: number): void => {',
+                '    setChosen(rank)',
+                '    setOpened([])',
+                '  }',
+                '  const openLevel = (level: Level): void => {',
+                '    setOpened([...levels, level])',
+                '    enter()',
+                '  }',
+                '  // The first step, the document, is its list of elements; then each step is the',
+                '  // form of an element.',
+                '  const goTo = (step: number): void => {',
+                '    setOpened(levels.slice(0, Math.max(step - 1, 0)))',
+                '    if (step) enter()',
+                '    else list.current?.querySelector<HTMLElement>(\'[aria-current="true"]\')?.focus()',
+                '  }',
+                '',
+                '  const write = (items: unknown): void => {',
+                '    void form.setValue(name as never, items as never)',
+                '  }',
+                '  const add = (): void => {',
+                '    if (form.disabled) return',
+                '    write([...rows, {}])',
+                '    choose(rows.length)',
+                '    enter()',
+                '  }',
+                '  const remove = (): void => {',
+                '    if (form.disabled) return',
+                '    setRemoved((count) => count + 1)',
+                '    if (last) {',
+                '      write(without(form.draft, last.path)[name])',
+                '      setOpened(levels.slice(0, -1))',
+                '      return',
+                '    }',
+                '    write(rows.filter((_row, rank) => rank !== chosen))',
+                '    setChosen(chosen)',
+                '  }',
+                '',
+                '  // « Commande 42 › Ligne 3 › Option 1 »',
+                '  const stepOf = (at: readonly Segment[]): string => {',
+                '    const own = at.reduce((current, step) => partSchemaOf(current, step.name), form.schema)',
+                '    return `${entityLabel(own)} ${(at.at(-1)?.rank ?? 0) + 1}`',
+                '  }',
+                '  const crumbs = last',
+                '    ? [',
+                '        document',
+                "          ? [entityLabel(document.schema), itemLabelOf(document.schema, document.draft)].filter(Boolean).join(' ')",
+                '          : titleOf(name),',
+                '        stepOf([{ name, rank: chosen }]),',
+                '        ...levels.map((level) => stepOf(level.path))',
+                '      ]',
+                '    : []',
+                '',
+                '  return (',
+                '    <Column style={style}>',
+                '      <PartsHead name={name} count={rows.length} />',
+                '      <Box',
+                '        sx={{',
+                "          display: 'flex',",
+                "          flexDirection: { xs: 'column', md: 'row' },",
+                "          alignItems: { xs: 'stretch', md: 'flex-start' },",
+                '          gap: 3',
+                '        }}>',
+                '        <Box',
+                '          sx={{',
+                "            flex: '1 1 0',",
+                '            minWidth: 0,',
+                "            display: 'flex',",
+                "            flexDirection: 'column',",
+                "            alignItems: 'flex-start',",
+                '            gap: 1',
+                '          }}>',
+                '          {rows.length ? (',
+                '            <List',
+                '              ref={list}',
+                '              dense',
+                '              disablePadding',
+                '              aria-label={titleOf(name)}',
+                "              sx={{ width: '100%', maxHeight: '60vh', overflowY: 'auto' }}>",
+                '              {rows.map((row, rank) => (',
+                '                <ListItem key={rank} disablePadding>',
+                '                  <ListItemButton',
+                '                    selected={rank === chosen}',
+                '                    aria-current={rank === chosen || undefined}',
+                '                    onClick={() => choose(rank)}',
+                '                    sx={{ gap: 1 }}>',
+                '                    <ItemLabel schema={schema} item={row} rank={rank} faulty={ranks.has(rank)} />',
+                '                  </ListItemButton>',
+                '                </ListItem>',
+                '              ))}',
+                '            </List>',
+                '          ) : (',
+                '            <NoItem />',
+                '          )}',
+                "          <Button text='actions.add' icon='mui:Add' variant='outlined' disabled={form.disabled} onClick={add} />",
+                '        </Box>',
+                "        <Box sx={{ flex: '2 1 0', minWidth: 0 }}>",
+                '          {chosen >= 0 ? (',
+                '            <Column>',
+                "              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>",
+                '                <Box sx={{ flexGrow: 1, minWidth: 0 }}>',
+                '                  {last ? (',
+                "                    <Breadcrumbs separator='›'>",
+                '                      {crumbs.map((crumb, step) =>',
+                '                        step < crumbs.length - 1 ? (',
+                '                          <Link',
+                '                            key={step}',
+                "                            component='button'",
+                "                            type='button'",
+                "                            variant='body2'",
+                "                            underline='hover'",
+                '                            onClick={() => goTo(step)}>',
+                '                            {crumb}',
+                '                          </Link>',
+                '                        ) : (',
+                "                          <Typography key={step} variant='body2' aria-current='page'>",
+                '                            {crumb}',
+                '                          </Typography>',
+                '                        )',
+                '                      )}',
+                '                    </Breadcrumbs>',
+                '                  ) : null}',
+                '                </Box>',
+                '                <Button',
+                `                  text='${namespace}:forms.remove'`,
+                "                  icon='mui:Delete'",
+                "                  color='error'",
+                '                  disabled={form.disabled}',
+                '                  onClick={remove}',
+                '                />',
+                '              </Box>',
+                '              <div ref={detail}>',
+                '                {/* Keyed by the element: the local state of the controls of one does not pass to another. */}',
+                '                <PathContext.Provider value={[]}>',
+                '                  <OpenLevelContext.Provider value={openLevel}>',
+                '                    <PartContent key={`${JSON.stringify(path)}:${removed}`} form={form} path={path}>',
+                '                      {content}',
+                '                    </PartContent>',
+                '                  </OpenLevelContext.Provider>',
+                '                </PathContext.Provider>',
+                '              </div>',
+                '            </Column>',
+                '          ) : null}',
+                '        </Box>',
+                '      </Box>',
+                '    </Column>',
+                '  )',
+                '}',
+                '',
+                '/**',
+                ' * The parts the document holds under the link `name`: their list on one third, the',
+                ' * form of the one chosen on the two others.',
+                ' * - The first element is chosen when the list opens; a refused submission chooses',
+                ' *   the first faulty one, down to its first error.',
+                ' * - « Ajouter » puts an empty element last and the cursor in its first field;',
+                ' *   « Retirer » removes the one shown.',
+                ' * - Inside the form of an element it is a section; opening one of its elements',
+                ' *   replaces that form by its own, under a trail.',
+                ' * All is written in the draft of the form and leaves with its submission.',
+                ' */',
+                'export const SubFormMasterDetail = (props: PartsProps): ReactElement => {',
+                '  const openLevel = useContext(OpenLevelContext)',
+                '  return openLevel ? <PartsSection {...props} openLevel={openLevel} /> : <PartsMasterDetail {...props} />',
+                '}'
+              ]
+
+
               /**
                * The lines of `src/client/values.tsx` (G2 of PLAT-1046): what the
                * components share to show the values of the model as the platform shows
@@ -1791,10 +3474,11 @@ elements:
                 '// What the components share to show the values of the model as the platform does.',
                 '// Generated from the model: change the model, not this file.',
                 "import { CoreIcon, useDialog, useLang, useToast } from '@kogitec/core/client'",
-                "import { WebModelUtil } from '@kogitec/core/common'",
-                "import { confirmDocDelete, useDocContext, useDocs } from '@kogitec/schema/client'",
-                "import { ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
-                "import { type ReactNode, useMemo } from 'react'",
+                "import { type TranslationText, WebModelUtil } from '@kogitec/core/common'",
+                "import { confirmDocDelete, useDocContext, useDocs, useDocSubscriptionResult } from '@kogitec/schema/client'",
+                "import { type DocPubDefinition, ErrorUtil, type FieldShape, type Infer, type Schema, SchemaUtil } from '@kogitec/schema/common'",
+                "import { type ReactNode, useEffect, useMemo } from 'react'",
+                "import { resources } from '../common/i18n'",
                 '',
                 'type Language = ReturnType<typeof useLang>',
                 '',
@@ -1804,8 +3488,36 @@ elements:
                 'export const holds = (value: unknown): boolean =>',
                 "  typeof value === 'boolean' ? value : !WebModelUtil.isEmptyValue(value)",
                 '',
-                '/** A value as a translated text: the same text in both languages, nothing for an absent value. */',
-                'export const asText = (value: unknown): { fr: string; en: string } => {',
+                '/** Whether a text is the key of a text of the application: `boutique:…`, among those of `i18n.ts`. */',
+                'const isTextKey = (text: string): boolean => {',
+                "  const [namespace, ...path] = text.split(':')",
+                '  const texts: Record<string, unknown> = resources.fr',
+                '  let node = texts[namespace]',
+                "  for (const name of path.join(':').split('.'))",
+                "    node = typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[name] : undefined",
+                "  return typeof node === 'string'",
+                '}',
+                '',
+                '/** Whether a value is a text in both languages. */',
+                'const isTranslated = (value: unknown): value is { fr: string; en: string } => {',
+                '  const text = value as { fr?: unknown; en?: unknown } | null | undefined',
+                "  return typeof text?.fr === 'string' && typeof text.en === 'string'",
+                '}',
+                '',
+                '/** What a value gives to a parameter of a route: a document its key, nothing for an empty value. */',
+                'export const asKey = (value: unknown): string | undefined => {',
+                "  const key = typeof value === 'object' && value !== null && '_id' in value ? value._id : value",
+                "  return key === undefined || key === null || key === '' ? undefined : String(key)",
+                '}',
+                '',
+                '/**',
+                ' * A value as a translated text: the same text in both languages, nothing for an',
+                ' * absent value. A text translated already stays as it is, and so does a key of the',
+                ' * texts of the application, which is translated; any other text that holds a colon',
+                ' * is shown as it is.',
+                ' */',
+                'export const asText = (value: unknown): TranslationText => {',
+                "  if (isTranslated(value) || (typeof value === 'string' && isTextKey(value))) return value",
                 "  const text = value === undefined || value === null ? '' : String(value)",
                 '  return { fr: text, en: text }',
                 '}',
@@ -1849,6 +3561,46 @@ elements:
                 '      ),',
                 '    [docs, schema]',
                 '  )',
+                '}',
+                '',
+                '/** The values of the parameters of a publication, by their name. */',
+                'type Values = Record<string, unknown>',
+                '',
+                'type SubscribeProps<Shape extends FieldShape> = {',
+                '  publication: DocPubDefinition<Shape, Values>',
+                '  values: Values',
+                '  /** Told whether the first documents have arrived: a setter of a state. */',
+                '  onReady?: (ready: boolean) => void',
+                '}',
+                '',
+                '/** One subscription, for one set of values: ready once its first documents have arrived, until it goes. */',
+                'const Subscribed = <Shape extends FieldShape>({ publication, values, onReady }: SubscribeProps<Shape>): null => {',
+                '  const { status } = useDocSubscriptionResult(publication, values)',
+                '  useEffect(() => {',
+                '    onReady?.(false)',
+                '    return () => onReady?.(false)',
+                '  }, [onReady])',
+                '  useEffect(() => {',
+                "    if (status === 'ready') onReady?.(true)",
+                '  }, [status, onReady])',
+                '  return null',
+                '}',
+                '',
+                '/**',
+                ' * The subscription to a publication that has parameters. It draws nothing, and',
+                ' * opens nothing while a parameter it needs has no value: the documents of a',
+                ' * parent that is not saved. Another value opens another subscription.',
+                ' */',
+                'export const Subscribe = <Shape extends FieldShape>({',
+                '  publication,',
+                '  values,',
+                '  needs = [],',
+                '  onReady',
+                '}: SubscribeProps<Shape> & { needs?: string[] }): ReactNode => {',
+                '  const key = JSON.stringify(Object.entries(values).filter(([, value]) => !WebModelUtil.isEmptyValue(value)))',
+                '  const given = useMemo<Values>(() => Object.fromEntries(JSON.parse(key)), [key])',
+                '  if (needs.some((name) => !(name in given))) return null',
+                '  return <Subscribed key={key} publication={publication} values={given} onReady={onReady} />',
                 '}',
                 '',
                 '/** What saving and deleting a document need: the documents, the messages, the confirmation. */',
@@ -2458,28 +4210,40 @@ elements:
                *   (`'boutique:…'`), a style as an object, a zone as JSX, a list of
                *   values as its text, a number or a yes/no as such;
                * - a value read or computed (G2 of PLAT-1046) as the variable it reads —
-               *   a state, a prop of the composition, a field of the document a state
+               *   a state, a prop of the composition, a parameter of the route, a field of the document a state
                *   holds — or as the call of the constant its expression became, with
                *   `scope`; a translated text read or computed is the same text in both
-               *   languages (`asText`);
+               *   languages (`asText`), but a translated text of the composition, which is
+               *   one already, passes as it is (PLAT-2660);
                * - an event as a function that plays its actions in order and stops when
                *   one gives `false`, as `runActions`: « choisir » (`SetState`), « vider »
                *   (`ClearState`), « lever un événement » (`RaiseEvent`), « enregistrer »
                *   (`SaveDocument`, the draft of the form on its submission, then the
-               *   document saved for the actions after it) and « supprimer »
-               *   (`DeleteDocument`, once confirmed); an action it does not write stops
+               *   document saved for the actions after it), « supprimer »
+               *   (`DeleteDocument`, once confirmed) and « naviguer » (`Navigate`, PLAT-2661:
+               *   the gesture `open<Route>` with the value of each parameter, a document
+               *   giving its key; nothing opens without a mandatory one); an action it does not write stops
                *   the ones after it, and the server log says so;
                * - a state (`data.State`) and a subscription (`data.Subscription`) as
                *   nothing: the component written for the composition or the page holds
                *   them;
                * - a form (`data.Form`) as `SchemaForm` on the document it reads, keyed by
                *   its key — and by the times its state was emptied —, its field controls
-               *   (`data.EntityFieldControl`) as `DocFieldControl` on the key of the field;
+               *   (`data.EntityFieldControl`) as `FormField`, which marks a changed
+               *   value, on the key of the field;
+               * - the tabs of a form (`data.FormTabs`, `data.FormTab`) and its parts
+               *   (`data.SubForm`), by the keys of the fields and of the links they name: several
+               *   in a table (`SubFormTable`, PLAT-2668) or in a list with their form
+               *   (`SubFormMasterDetail`), by `presentation`, the only one as a section (`SubForm`,
+               *   PLAT-2669);
                * - a condition (`logic.If`) as a conditional expression between braces;
                * - a `Table` that shows a list (`items`) as the `Table` of the platform,
                *   each cell written as the platform writes it (`formatCell`);
                * - a card of a composition (PLAT-950) as the component the project
-               *   writes for the composition, with the values of the card.
+               *   writes for the composition, with the values of the card: its zone
+               *   `children` as the children of the tag, another one as a prop;
+               * - the content of a zone (`logic.ZoneContent`, PLAT-2660) as the prop of the
+               *   zone it names, in the composition that declares it.
                * The names it gives — a state and its setter, the constant of an
                * expression — are the ones `compositionOf` and `pageOf` declare. An
                * element the pattern cannot write gives an empty text, and the server
@@ -2575,10 +4339,17 @@ elements:
                   isA(x, 'Platform:component.ComponentInstance') && x.component?._path?.() === 'PlatformComponents:data.State'
                 const states: any[] = holder ? treeOf(holder.content ?? holder).filter(isState) : []
                 // The constant of an expression: the placed component, then the value,
-                // after the route for a page — the pages of a module share its file.
+                // after the route for a page. Two components of the same name, each in its
+                // section, keep their own: the second one drawn takes a 2 (PLAT-2661). The
+                // same rule as `heldOf`, which declares the constants.
                 const constantOf = (owner: any, value: any): string => {
-                  const own = `${pascal(owner.name)}${pascal(value.name)}`
-                  return route ? `${camel(route.name)}${own}` : `${camel(owner.name)}${pascal(value.name)}`
+                  const nameOf = (part: any, own: any): string =>
+                    route ? `${camel(route.name)}${pascal(part.name)}${pascal(own.name)}` : `${camel(part.name)}${pascal(own.name)}`
+                  const name = nameOf(owner, value)
+                  const alike = treeOf(holder?.content ?? holder ?? owner).filter((part: any) =>
+                    asList(part.values).some((own: any) => own.expression && nameOf(part, own) === name))
+                  const rank = alike.indexOf(owner)
+                  return rank > 0 ? `${name}${rank + 1}` : name
                 }
                 // The entity of a state, and whether it holds a field of it.
                 const entityOf = (state: any): any =>
@@ -2599,6 +4370,9 @@ elements:
                 const sourceText = (source: any): string | undefined => {
                   if (isState(source)) return camel(source.name)
                   if (holder && source._getComposer?.() === holder) return camel(source.name)
+                  // A parameter of the route of the page, or of a parent: a prop of the page.
+                  for (let x: any = route; isA(x, 'Platform:Route'); x = x._getComposer?.())
+                    if (asList(x.params).includes(source)) return source.name
                   if (isA(source._getComposer?.(), 'Platform:Entity')) {
                     const state = [...states].reverse().find((s: any) => !isMultiple(s) && holds(entityOf(s), source))
                     if (state) {
@@ -2616,6 +4390,13 @@ elements:
                   if (value?.source) return sourceText(value.source) ?? 'undefined'
                   return undefined
                 }
+                // A translated text read or computed: one of the composition is a translated
+                // text already, any other value becomes one.
+                const textRead = (value: any, read: string): string => {
+                  const source = value.expression ? undefined : value.source
+                  const own = !!source && source._getComposer?.() === holder && source.instanceOf?.name === 'I18nTextProperty'
+                  return own ? read : `asText(${read})`
+                }
                 // The states « vider » empties: a form that reads one is keyed by the
                 // times it was emptied (`<state>Cleared`, which `heldOf` declares).
                 const cleared: any[] = holder
@@ -2629,13 +4410,79 @@ elements:
                   const entity = entityOf(state)
                   return isA(entity, 'Platform:Entity') ? pascal(entity.name) : undefined
                 }
+                // The lines that open the route of an action (PLAT-2661), as `argumentValues`
+                // of the platform: each parameter takes the value written, else what its
+                // source reads, else what the event carries, a document giving its key.
+                const openingLines = (action: any, payload: string, stop: string): string[] | undefined => {
+                  const target = action.route
+                  if (!isA(target, 'Platform:Route')) {
+                    log.warning(`${action._path()}: it names no route, not written`)
+                    return undefined
+                  }
+                  const opened: any[] = treeOf(holder?.content ?? holder ?? el)
+                    .filter((part: any) => part.instanceOf?._path?.() === 'Platform:actions.Navigate')
+                    .map((part: any) => part.route)
+                  const alike = opened.some((other: any) => other && other !== target && other.name === target.name)
+                  let module: any = target
+                  while (module && !isA(module, 'Platform:Module')) module = module._getComposer?.()
+                  const opener = `open${alike ? pascal(module?.name ?? '') : ''}${pascal(target.name)}`
+                  const params: any[] = []
+                  for (let x: any = target; isA(x, 'Platform:Route'); x = x._getComposer?.()) params.unshift(...asList(x.params))
+                  const reads: string[] = []
+                  const values: string[] = []
+                  for (const param of params) {
+                    const argument = asList(action.arguments).find((one: any) => one.param === param)
+                    const isNumber = param.type?.name === 'Number'
+                    const written = argument?.value
+                    if (typeof written === 'string' && written !== '') {
+                      const number = isNumber && written.trim() !== '' && Number.isFinite(Number(written))
+                      values.push(`${param.name}: ${number ? Number(written) : JSON.stringify(written).replace(/^"([^'"\\]*)"$/, "'$1'")}`)
+                      continue
+                    }
+                    const source = argument?.source
+                    const isDocument = isState(source) ? isA(entityOf(source), 'Platform:Entity') : source?.instanceOf?.name === 'DocumentsProperty'
+                    const from = source ? sourceText(source) : argument && payload !== 'undefined' ? payload : undefined
+                    if (!from) {
+                      if (param.optional) continue
+                      log.warning(`${action._path()}: nothing gives the parameter ${param.name} of the route, not written`)
+                      return undefined
+                    }
+                    // A state of another type holds anything, or nothing yet: `asKey` of `values.tsx`.
+                    const isValue = isState(source) && !isDocument
+                    const read = isDocument || !source ? `${from}?._id` : isValue ? `asKey(${from})` : from
+                    // A text of the composition or of the address is always there.
+                    if (source && !isDocument && !isValue && !isNumber && !read.includes('?.')) values.push(`${param.name}: ${read}`)
+                    else {
+                      const name = `target${pascal(param.name)}`
+                      reads.push(`const ${name} = ${isNumber ? `Number(${read})` : read}`)
+                      if (!param.optional) reads.push(`if (${isNumber ? `Number.isNaN(${name})` : `!${name}`}) ${stop}`)
+                      values.push(`${param.name}: ${name}`)
+                    }
+                  }
+                  const call = `${opener}(${values.length ? `{ ${values.join(', ')} }` : ''})`
+                  return reads.length ? ['{', ...[...reads, call].map((line) => `  ${line}`), '}'] : [call]
+                }
+                // Whether a form of the holder reads a state: `<state>Form` is its handle.
+                const formOf = (state: any): boolean =>
+                  treeOf(holder?.content ?? holder ?? el).some((part: any) =>
+                    part.component?._path?.() === 'PlatformComponents:data.Form' &&
+                    asList(part.values).some((value: any) => value.property?.name === 'document' && !value.expression && value.source === state))
+                // Whether an action of the holder deletes the document of a state.
+                const deletes = (state: any): boolean =>
+                  treeOf(holder?.content ?? holder ?? el).some((part: any) =>
+                    part.instanceOf?._path?.() === 'Platform:actions.DeleteDocument' && part.state === state)
                 // The function of an event: its actions, in order (runActions). It stops
                 // with `false` for an event of a card, which the « lever » of the
                 // composition reads; with nothing for an event of the platform.
+                const resetsForm = (value: any): boolean =>
+                  asList(value?.actions).some((action: any) => action.instanceOf?._path?.() === 'Platform:actions.ResetForm')
                 const handlerOf = (value: any, event: string, card = false): string | undefined => {
                   const payload = event === 'onClick' ? 'undefined' : 'value'
                   const stop = card ? 'return false' : 'return'
                   const submission = event === 'onSubmit' && component?.name === 'Form'
+                  // « Annuler les modifications » is a gesture of `FormButton` (PLAT-2663).
+                  const resets = component?.name === 'Button' && event === 'onClick' && resetsForm(value)
+                  let saves = false
                   const lines: string[] = []
                   for (const action of asList(value.actions)) {
                     const kind = action.instanceOf?.name
@@ -2659,22 +4506,35 @@ elements:
                       lines.push('{')
                       lines.push(`  const saved = await saveDocument(${schema}, ${submission ? payload : name}, services)`)
                       lines.push(`  if (saved === false) ${stop}`)
-                      if (submission) lines.push('  if (saved) {', `    set${pascal(target.name)}(saved)`, `    ${payload} = saved`, '  }')
+                      // The form has no more changes before the actions after it: the route
+                      // they open is not held back (R13 of PLAT-919).
+                      if (submission) saves = true
+                      if (submission) lines.push('  if (saved) {', '    form.markSaved(saved)', `    set${pascal(target.name)}(saved)`, `    ${payload} = saved`, '  }')
                       else lines.push(`  if (saved && !${name}?._id) set${pascal(target.name)}(saved)`)
                       lines.push('}')
                     } else if (kind === 'DeleteDocument' && schema) {
                       lines.push('{')
                       lines.push(`  const deleted = await deleteDocument(${schema}, ${camel(target.name)}, services)`)
                       lines.push(`  if (deleted === false) ${stop}`)
-                      lines.push(`  if (deleted) set${pascal(target.name)}(undefined)`)
+                      if (formOf(target)) lines.push('  if (deleted) {', `    ${camel(target.name)}Form.current?.reset()`, `    set${pascal(target.name)}(undefined)`, '  }')
+                      else lines.push(`  if (deleted) set${pascal(target.name)}(undefined)`)
                       lines.push('}')
+                    } else if (kind === 'ResetForm' && resets) {
+                      lines.push(`if (!(await discard())) ${stop}`)
+                    } else if (kind === 'Navigate') {
+                      const opening = openingLines(action, payload, stop)
+                      if (!opening) {
+                        lines.push(stop)
+                        break
+                      }
+                      lines.push(...opening)
                     } else {
                       log.warning(`${action._path()}: the action ${kind} is not written, the actions after it are not either`)
                       break
                     }
                   }
                   if (lines.length === 0) return undefined
-                  const params = payload === 'value' ? '(value)' : '()'
+                  const params = resets ? '(discard)' : saves ? '(value, form)' : payload === 'value' ? '(value)' : '()'
                   return `{async ${params} => {\n${lines.map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}}`
                 }
 
@@ -2687,6 +4547,7 @@ elements:
                 // A card of a composition: the component written for the composition.
                 if (isA(component, 'Platform:component.Composition')) {
                   const attrs: string[] = []
+                  let inside: string[] = []
                   for (const property of asList(component.properties)) {
                     const value = valueOf(property.name)
                     if (!value) continue
@@ -2697,9 +4558,17 @@ elements:
                       if (handler) attrs.push(`${name}=${handler}`)
                       continue
                     }
+                    if (vocation === 'ZoneProperty') {
+                      if (name === 'children') inside = childrenOf(asList(value.children), indent + 2)
+                      else {
+                        const slot = childrenOf(asList(value.children), indent + 4)
+                        if (slot.length) attrs.push(`${name}={\n${pad}  <>\n${slot.join('\n')}\n${pad}  </>\n${pad}}`)
+                      }
+                      continue
+                    }
                     const read = readOf(value)
                     if (read) {
-                      attrs.push(`${name}={${read}}`)
+                      attrs.push(`${name}={${vocation === 'I18nTextProperty' ? textRead(value, read) : read}}`)
                       continue
                     }
                     const written = value.value
@@ -2715,21 +4584,60 @@ elements:
                     else if (typeof written === 'boolean') attrs.push(written ? name : `${name}={false}`)
                     else log.warning(`${el._path()}: the value of ${property.name} is not written`)
                   }
-                  return tag(this.pascalOf(component.name), attrs, [])
+                  return tag(this.pascalOf(component.name), attrs, inside)
                 }
 
                 const inCatalogue = component._getModel?.()?.name === 'PlatformComponents'
                 const pkg = component._getComposer?.()?.name
 
-                // A state, a subscription: the component written for its composition or
-                // its page holds it.
+                // A subscription whose publication has parameters (PLAT-2662): `Subscribe` of
+                // `values.tsx`, with the value of each, read, computed or written.
+                if (inCatalogue && pkg === 'data' && component.name === 'Subscription') {
+                  const publication = elementsOf(valueOf('publication'))[0]
+                  const parameters: any[] = asList(publication?.parameters)
+                  if (parameters.length && isA(publication.entity, 'Platform:Entity')) {
+                    const values: string[] = []
+                    for (const placed of zoneOf('values')) {
+                      const own = (name: string): any => asList(placed.values).find((value: any) => value.property?.name === name)
+                      const parameter = elementsOf(own('parameter'))[0]
+                      if (!parameters.includes(parameter)) {
+                        log.warning(`${placed._path()}: it names no parameter of the publication, its value is not written`)
+                        continue
+                      }
+                      const value = own('value')
+                      const written = value?.value
+                      const type = parameter.type?.name
+                      let text: string | undefined
+                      if (value?.expression) text = `${constantOf(placed, value)}(scope)`
+                      else if (value?.source) text = sourceText(value.source)
+                      else if (typeof written === 'number' || typeof written === 'boolean') text = String(written)
+                      else if (typeof written === 'string' && written !== '') {
+                        const number = Number(written.replace(',', '.'))
+                        if (['Number', 'Long', 'Decimal'].includes(type) && Number.isFinite(number)) text = String(number)
+                        else if (type === 'Boolean' && ['true', 'false'].includes(written)) text = written
+                        else text = JSON.stringify(written)
+                      }
+                      if (text) values.push(/^[A-Za-z_$][\w$]*$/.test(text) && text === parameter.name ? text : `${JSON.stringify(parameter.name).replace(/^"([A-Za-z_$][\w$]*)"$/, '$1')}: ${text}`)
+                    }
+                    const needs = parameters.filter((parameter: any) => parameter.mandatory).map((parameter: any) => `'${parameter.name}'`)
+                    const ready = elementsOf(valueOf('ready'))[0]
+                    return tag('Subscribe', [
+                      `publication={${camel(publication.name)}}`,
+                      `values={{ ${values.join(', ')} }}`,
+                      ...(needs.length ? [`needs={[${needs.join(', ')}]}`] : []),
+                      ...(states.includes(ready) ? [`onReady={set${pascal(ready.name)}}`] : [])
+                    ], [])
+                  }
+                }
+
+                // A state, a subscription without parameters: the component written for its
+                // composition or its page holds it.
                 if (inCatalogue && pkg === 'data' && ['State', 'Subscription'].includes(component.name)) return ''
 
                 // A form (PLAT-1293): the draft of the document it reads, a new one when
-                // it reads nothing, its controls chosen by the type of each field; its
-                // submission plays `onSubmit` with the draft, whose actions show their
-                // own messages (`quiet`). Keyed by the key of the document, another
-                // document starts it again; « vider » too (E5, E9).
+                // it reads nothing: `DocumentForm` of `forms.tsx` (PLAT-2663), which counts its
+                // changes and guards its page. Its submission plays `onSubmit` with the draft;
+                // another document starts it again, « vider » too (E5, E9).
                 if (inCatalogue && pkg === 'data' && component.name === 'Form') {
                   const value = valueOf('document')
                   const source = value?.source
@@ -2739,20 +4647,79 @@ elements:
                     log.warning(`${el._path()}: the form reads no document of an entity, skipped`)
                     return ''
                   }
-                  const fresh = isState(source) && cleared.includes(source) ? `\`new:\${${camel(source.name)}Cleared}\`` : "'new'"
                   const attrs = [
-                    `key={String(${read}?._id ?? ${fresh})}`,
                     `schema={${pascal(entity.name)}}`,
-                    `entity={${read}}`,
-                    'controlComponent={DocFieldControl}',
-                    'quiet',
-                    'emptyTextIsMissing'
+                    `document={${read}}`,
+                    ...(isState(source) && cleared.includes(source) ? [`emptied={${camel(source.name)}Cleared}`] : []),
+                    ...(valueOf('requiresChange')?.value === true ? ['requiresChange'] : []),
+                    ...(isState(source) && deletes(source) ? [`handle={${camel(source.name)}Form}`] : [])
                   ]
                   const submit = valueOf('onSubmit') ? handlerOf(valueOf('onSubmit'), 'onSubmit') : undefined
                   if (submit) attrs.push(`onSubmit=${submit}`)
                   const style = styleOf(valueOf('style')?.value)
                   if (style) attrs.push(`style=${style}`)
-                  return tag('SchemaForm', attrs, childrenOf(zoneOf('children'), indent + 2))
+                  return tag('DocumentForm', attrs, childrenOf(zoneOf('children'), indent + 2))
+                }
+
+                // The count of the changes of the form around (PLAT-2663).
+                if (inCatalogue && pkg === 'data' && component.name === 'FormChanges') {
+                  const style = styleOf(valueOf('style')?.value)
+                  if (!style) return tag('FormChanges', [], [])
+                  return tag('Column', [`style=${style}`], [tag('FormChanges', [], [], `${pad}  `)])
+                }
+
+                // The key the document keeps a field or a link under: `clientId` for the link
+                // `client`, `lignes` for its parts.
+                const keyOf = (feature: any): string =>
+                  isA(feature, 'Platform:EntityRelation') && !feature.composite
+                    ? `${camel(feature.name)}${feature.multiple ? 'Ids' : 'Id'}`
+                    : camel(feature.name)
+                // The fields a tab counts the errors of, or a table shows, as a prop.
+                const fieldsProp = (): string[] => {
+                  const keys = elementsOf(valueOf('fields')).map((feature: any) => `'${keyOf(feature)}'`)
+                  return keys.length ? [`fields={[${keys.join(', ')}]}`] : []
+                }
+
+                // The tabs of the form around (PLAT-2668), each a `FormTab` right under them.
+                if (inCatalogue && pkg === 'data' && component.name === 'FormTabs') {
+                  const isTab = (child: any): boolean => child.component?._path?.() === 'PlatformComponents:data.FormTab'
+                  for (const other of zoneOf('children').filter((child: any) => !isTab(child)))
+                    log.warning(`${other._path()}: not a FormTab, skipped`)
+                  const style = styleOf(valueOf('style')?.value)
+                  return tag('FormTabs', style ? [`style=${style}`] : [], childrenOf(zoneOf('children').filter(isTab), indent + 2))
+                }
+                if (inCatalogue && pkg === 'data' && component.name === 'FormTab') {
+                  const link = elementsOf(valueOf('link'))[0]
+                  const label = valueOf('label')
+                  const read = label ? readOf(label) : undefined
+                  // Without a label, the name of its link, or its own.
+                  const title = pascal(link?.name ?? el.name)
+                  return tag('FormTab', [
+                    `label=${read ? `{${textRead(label, read)}}` : textOf(label?.value) ?? `{{ fr: '${title}', en: '${title}' }}`}`,
+                    ...(link ? [`link='${keyOf(link)}'`] : []),
+                    ...fieldsProp()
+                  ], childrenOf(zoneOf('children'), indent + 2))
+                }
+
+                // The parts of the document, by `presentation` when there are several: in a table
+                // (PLAT-2668), which draws its cells by their fields, or in a list with the form of
+                // the one chosen; the only one as a section (PLAT-2669).
+                if (inCatalogue && pkg === 'data' && component.name === 'SubForm') {
+                  const link = elementsOf(valueOf('link'))[0]
+                  if (!isA(link, 'Platform:EntityRelation') || !link.composite) {
+                    log.warning(`${el._path()}: a subform without a composite link is not written, skipped`)
+                    return ''
+                  }
+                  const presentation = link.multiple ? valueOf('presentation')?.value : undefined
+                  if (link.multiple && !['table', 'masterDetail'].includes(presentation)) {
+                    log.warning(`${el._path()}: a subform of several parts without a presentation is not written, skipped`)
+                    return ''
+                  }
+                  const style = styleOf(valueOf('style')?.value)
+                  const named = `name='${keyOf(link)}'`
+                  const styled = style ? [`style=${style}`] : []
+                  if (presentation === 'table') return tag('SubFormTable', [named, ...fieldsProp(), ...styled], [])
+                  return tag(link.multiple ? 'SubFormMasterDetail' : 'SubForm', [named, ...styled], childrenOf(zoneOf('children'), indent + 2))
                 }
 
                 // A field control (PLAT-1293 CF1): the control of its field, under the
@@ -2765,10 +4732,20 @@ elements:
                     return ''
                   }
                   const key = isRelation ? `${camel(feature.name)}${feature.multiple ? 'Ids' : 'Id'}` : camel(feature.name)
-                  const control = tag('DocFieldControl', [`name='${key}'`], [], pad)
+                  const control = tag('FormField', [`name='${key}'`], [], pad)
                   const style = styleOf(valueOf('style')?.value)
                   if (!style) return control
-                  return tag('Column', [`style=${style}`], [tag('DocFieldControl', [`name='${key}'`], [], `${pad}  `)])
+                  return tag('Column', [`style=${style}`], [tag('FormField', [`name='${key}'`], [], `${pad}  `)])
+                }
+
+                // The content of a zone (PLAT-2660): the prop of the composition that holds it.
+                if (inCatalogue && pkg === 'logic' && component.name === 'ZoneContent') {
+                  const zone = elementsOf(valueOf('zone'))[0]
+                  if (!zone || zone.instanceOf?.name !== 'ZoneProperty' || zone._getComposer?.() !== holder) {
+                    log.warning(`${el._path()}: the zone it names is not one of the composition that holds it, skipped`)
+                    return ''
+                  }
+                  return `${pad}{${camel(zone.name)}}`
                 }
 
                 // A condition: its children when it holds, else its zone `else`
@@ -2805,7 +4782,9 @@ elements:
                     `columns={[\n${columns
                       .map((column: any) => {
                         const title = textOf(asList(column.values).find((v: any) => v.property?.name === 'title')?.value)
-                        return `${pad}  { name: '${column.name}', ${title ? `title: ${title}, ` : ''}render: (row) => formatCell(${cell(column.name)}, language) }`
+                        // The width of the screen the column shows from (R5 of PLAT-919).
+                        const visible = asList(column.values).find((v: any) => v.property?.name === 'visible')?.value
+                        return `${pad}  { name: '${column.name}', ${title ? `title: ${title}, ` : ''}${visible ? `visible: '${visible}', ` : ''}render: (row) => formatCell(${cell(column.name)}, language) }`
                       })
                       .join(',\n')}\n${pad}]}`,
                     `rows={${rows} ?? []}`,
@@ -2841,7 +4820,7 @@ elements:
                   }
                   const read = readOf(value)
                   if (read) {
-                    attrs.push(vocation === 'I18nTextProperty' ? `${prop}={asText(${read})}` : `${prop}={${read}}`)
+                    attrs.push(`${prop}={${vocation === 'I18nTextProperty' ? textRead(value, read) : read}}`)
                     continue
                   }
                   const written = value.value
@@ -2862,7 +4841,12 @@ elements:
                   else if (typeof written === 'boolean') attrs.push(written ? prop : `${prop}={false}`)
                   else log.warning(`${el._path()}: the prop ${prop} is not written`)
                 }
-                return tag(name, attrs, childrenOf(zoneOf('children'), indent + 2))
+                // A button that submits a form, or puts its changes back, is disabled when it
+                // would do nothing (PLAT-2663).
+                const resets = name === 'Button' && resetsForm(valueOf('onClick'))
+                if (resets) attrs.push('resets')
+                const ofForm = resets || (name === 'Button' && valueOf('type')?.value === 'submit')
+                return tag(ofForm ? 'FormButton' : name, attrs, childrenOf(zoneOf('children'), indent + 2))
               }
           - name: textKeyOf
             instanceOf: Core:FunctionProperty
