@@ -305,7 +305,7 @@ Le fichier suit l'ordre du modèle et rien d'autre : rejouer le mapper sans chan
        provider: github
        owner: metaltura
        repository: library
-       version: v3.3.0
+       version: v3.3.1
    ```
 
 2. Nommer dans la liste `depends` de chaque modèle les modèles de la bibliothèque qu'il emploie, par leur seul nom. Exemple : `BoutiqueNodeReact` de `metaltura/examples` branche la pile Node + React sur le domaine d'une boutique :
