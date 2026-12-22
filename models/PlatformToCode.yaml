@@ -78,6 +78,9 @@ elements:
                *   from the expressions of the model (`heldOf`, G1 and G2 of PLAT-1046);
                * - `src/client/values.tsx`, when a component uses it: what they share to
                *   show the values of the model as the platform does;
+               * - `src/client/forms.tsx`, when a component holds a form: its draft, the count
+               *   of its changes, « Annuler », « Enregistrer » and the guard of its page, as
+               *   the platform does them (`formsFileOf`, PLAT-2663);
                * - `README.md`: how to run the project on a computer, and how to point
                *   it at an existing PostgreSQL base when an entity names its table
                *   (`tablesOf`, PLAT-1460);
@@ -140,6 +143,7 @@ elements:
                 const valueFiles = VALUE_NAMES.some((fn) => new RegExp(`\\b${fn}\\(`).test(code)) || usedIn(code, ['Subscribe']).length
                   ? [{ name: 'values', lines: VALUES }]
                   : []
+                const formFiles = usedIn(code, FORM_COMPONENTS).length ? [{ name: 'forms', lines: formsFileOf(namespace) }] : []
                 const textFile = (name: string, ext: string, fileType: string, lines: string[]) =>
                   new TextFile({ name: this.fileNameOf(name, ext), fileType, text: this.textOf(lines) })
                 const tsFile = (name: string, ext: string, lines: string[]) =>
@@ -162,7 +166,7 @@ elements:
                         name: 'client',
                         entries: [
                           tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home, themeImports, defaultName)),
-                          ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
+                          ...[...moduleFiles, ...compositionFiles, ...valueFiles, ...formFiles].map((file) => tsFile(file.name, 'tsx', file.lines)),
                           ...routeFiles.map((file) => tsFile(file.name, 'ts', file.lines)),
                           ...(pageFiles.length
                             ? [new Folder({ name: 'pages', entries: pageFiles.map((file) => tsFile(file.name, 'tsx', file.lines)) })]
@@ -176,7 +180,7 @@ elements:
                         name: 'common',
                         entries: [
                           tsFile('entities', 'ts', entitiesOf(this, model)),
-                          tsFile('i18n', 'ts', i18nOf(this, namespace, code, [...modules, ...compositions]))
+                          tsFile('i18n', 'ts', i18nOf(this, namespace, code, [...modules, ...compositions], formFiles.length > 0))
                         ]
                       }),
                       new Folder({
@@ -261,6 +265,12 @@ elements:
               const REACT_HOOKS = ['useEffect', 'useMemo', 'useRef', 'useState']
 
 
+              /** The components `src/client/forms.tsx` exports (PLAT-2663). */
+
+              const FORM_COMPONENTS = ['DocumentForm', 'FormButton',
+              'FormChanges']
+
+
               /** What `src/client/values.tsx` exports, and the files import
               from it. */
 
@@ -290,6 +300,7 @@ elements:
                 const react = hooks.length
                   ? [`import { ${[...hooks, ...(node ? ['type ReactNode'] : [])].join(', ')} } from 'react'`]
                   : node ? ["import type { ReactNode } from 'react'"] : []
+                const forms = [...usedIn(text, FORM_COMPONENTS), ...(/\buseFormHandle\(/.test(text) ? ['useFormHandle'] : [])]
                 const values = [...usedIn(text, ['Subscribe']), ...VALUE_NAMES.filter((fn) => new RegExp(`\\b${fn}\\(`).test(text))]
                 // A schema named as code: not in a key of a text, nor in a text.
                 const schemas = entities.filter((name) => new RegExp(`(?<![\\w.:'"$])${name}(?![\\w'"])`).test(text)).sort()
@@ -303,6 +314,7 @@ elements:
                   ...react,
                   ...(schemas.length ? [`import { ${schemas.join(', ')} } from '${client === '.' ? '..' : '../..'}/common/entities'`] : []),
                   ...(values.length ? [`import { ${values.join(', ')} } from '${client}/values'`] : []),
+                  ...(forms.length ? [`import { ${forms.join(', ')} } from '${client}/forms'`] : []),
                   ...(routes.length ? [`import { ${routes.join(', ')} } from '${client}/routes'`] : []),
                   ...own.map((name) => `import { ${name} } from '${client}/${name}'`)
                 ]
@@ -754,6 +766,9 @@ elements:
                 const hooks: string[] = []
                 if (/\bformatCell\(/.test(content)) hooks.push('const language = useLang()')
                 if (/\bservices\)/.test(content)) hooks.push('const services = useDocServices()')
+                // The form of a document an action deletes: it has no more changes then (PLAT-2663).
+                for (const state of states)
+                  if (new RegExp(`handle=\\{${camel(state.name)}Form\\}`).test(content)) hooks.push(`const ${camel(state.name)}Form = useFormHandle()`)
                 // One gesture per route the actions open (PLAT-2661), under the name `jsxOf`
                 // gives it: `open<Route>`, after its module when two routes share the name.
                 const opened = tree.filter(isNavigation).map((action: any) => action.route).filter((route: any, i: number, all: any[]) => route && all.indexOf(route) === i)
@@ -1251,10 +1266,11 @@ elements:
               /**
                * The lines of `src/common/i18n.ts`: the texts the code names, in French
                * and in English, under the namespace of the application; a language
-               * left empty takes the other one's text (PLAT-712).
+               * left empty takes the other one's text (PLAT-712). With `forms`, those of
+               * `forms.tsx` too, which are the platform's (PLAT-2663).
                */
               function i18nOf(pattern: any, namespace: string, code: string,
-              roots: any[]): string[] {
+              roots: any[], forms = false): string[] {
                 const texts = new Map<string, any>()
                 for (const root of roots) {
                   for (const part of treeOf(root.content ?? root)) {
@@ -1273,6 +1289,7 @@ elements:
                     segments.slice(0, -1).forEach((s) => (node = node[s] ??= {}))
                     node[segments[segments.length - 1]] = value
                   }
+                  if (forms) root.forms = { ...root.forms, ...FORM_TEXTS[lang] }
                   return root
                 }
                 const render = (node: any, indent: number): string[] =>
@@ -1872,11 +1889,11 @@ elements:
                */
               function packageOf(name: string, extra?: [string, string][]):
               string[] {
-                // The five of the same release, which ask one another: `^1.8.0` of schema
-                // installs 1.9.0, which asks core 3. Beside core 2 it would install a second
-                // core, and the server would serve neither the sign-in nor the documents
-                // (PLAT-2660).
-                const platform = ['^3.0.0', '^1.9.0', '^1.6.0', '^1.5.0', '^0.1.7']
+                // The five of the same release, which ask one another: one of another release
+                // would install a second core, and the server would serve neither the sign-in
+                // nor the documents (PLAT-2660). schema 2 brings the changes of a form, which
+                // `forms.tsx` reads, and react-router the guard of a page (PLAT-2663).
+                const platform = ['^4.0.0', '^2.0.0', '^2.0.0', '^2.0.0', '^0.2.0']
                 const base: [string, string][] = [
                   ['@kogitec/core', platform[0]],
                   ['@kogitec/schema', platform[1]],
@@ -1885,6 +1902,7 @@ elements:
                   ['@kogitec/workbench', platform[4]],
                   ['react', '^19.2.4'],
                   ['react-dom', '^19.2.4'],
+                  ['react-router', '^8.3.0'],
                   ['tsx', '^4.22.4']
                 ]
                 const dependencies = extra ? [...base, ...extra].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : base
@@ -2038,6 +2056,268 @@ elements:
 
               /** The lines of `src/server/main.ts`: the server of the minimal
               app. */
+
+              /** The texts of `forms.tsx`: those of the forms of the platform.
+              */
+
+              const FORM_TEXTS = {
+                fr: {
+                  changes_one: '{{count}} modification non enregistrée',
+                  changes_other: '{{count}} modifications non enregistrées',
+                  discardTitle: 'Abandonner les modifications ?',
+                  discardText_one: 'La modification sera perdue.',
+                  discardText_other: 'Les {{count}} modifications seront perdues.',
+                  discard: 'Abandonner',
+                  keepEditing: 'Continuer l’édition',
+                  leaveTitle: 'Quitter sans enregistrer ?',
+                  leave: 'Quitter',
+                  stay: 'Rester'
+                },
+                en: {
+                  changes_one: '{{count}} unsaved change',
+                  changes_other: '{{count}} unsaved changes',
+                  discardTitle: 'Discard the changes?',
+                  discardText_one: 'The change will be lost.',
+                  discardText_other: 'The {{count}} changes will be lost.',
+                  discard: 'Discard',
+                  keepEditing: 'Keep editing',
+                  leaveTitle: 'Leave without saving?',
+                  leave: 'Leave',
+                  stay: 'Stay'
+                }
+              }
+
+
+              /**
+               * The lines of `src/client/forms.tsx` (PLAT-2663): the form of a document, the
+               * count of its changes and its buttons, after `WebForm`, `LeaveGuard`,
+               * `WebFormChanges`, `WebButton` and the action « annuler les modifications » of
+               * the platform, without what reads the model.
+               */
+              const formsFileOf = (namespace: string): string[] => [
+                '// The form of a document as the platform draws it: its unsaved changes, counted,',
+                '// put back or lost only once the person agrees.',
+                '// Generated from the model: change the model, not this file.',
+                "import { Button, type ButtonProps, type CoreDialogContentProps, Text, useDialog } from '@kogitec/core/client'",
+                "import type { Style, TranslationText } from '@kogitec/core/common'",
+                "import { DocFieldControl, SchemaForm, type SubmittedForm, useFormContext } from '@kogitec/schema/client'",
+                "import type { FieldShape, Infer, Schema } from '@kogitec/schema/common'",
+                'import {',
+                '  createContext, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useRef, useState',
+                "} from 'react'",
+                "import { useBlocker } from 'react-router'",
+                '',
+                "type OpenDialog = ReturnType<typeof useDialog>['openDialog']",
+                '',
+                '/** The form around a component, and whether it submits nothing for now. */',
+                'type Frame = SubmittedForm & { changes: number; submitClosed: boolean }',
+                '',
+                'const FrameContext = createContext<Frame | null>(null)',
+                '',
+                'const ChangesLost = ({ count, onSubmitted }: { count: number } & CoreDialogContentProps<boolean>): ReactElement => {',
+                '  useEffect(() => {',
+                '    onSubmitted(async () => true)',
+                '  }, [onSubmitted])',
+                `  return <Text text={{ key: '${namespace}:forms.discardText', options: { count } }} />`,
+                '}',
+                '',
+                '/** Asks before changes are lost: true on the button `submitText`, false when the dialog closes otherwise. */',
+                'const confirmChangesLost = (',
+                '  openDialog: OpenDialog,',
+                '  count: number,',
+                '  texts: { title: TranslationText; submitText: TranslationText; cancelText: TranslationText }',
+                '): Promise<boolean> =>',
+                '  new Promise<boolean>((resolve) => {',
+                '    openDialog<boolean>({',
+                '      ...texts,',
+                '      content: (props) => <ChangesLost count={count} {...props} />,',
+                '      onCancel: () => resolve(false)',
+                '    }).then(resolve, () => resolve(false))',
+                '  })',
+                '',
+                'const Guard = ({ onAsking }: { onAsking: (asking: boolean) => void }): null => {',
+                '  const { currentChanges } = useFormContext()',
+                '  const { openDialog } = useDialog()',
+                '  // Read when the person leaves, not when the form was last drawn: the route',
+                '  // opened right after « Enregistrer » is not held back.',
+                '  const blocker = useBlocker(',
+                '    ({ currentLocation, nextLocation }) => currentChanges() > 0 && currentLocation.pathname !== nextLocation.pathname',
+                '  )',
+                "  const blocked = blocker.state === 'blocked'",
+                '  // Asked once for each time the person leaves.',
+                '  useEffect(() => {',
+                '    if (!blocked) return',
+                '    onAsking(true)',
+                '    void confirmChangesLost(openDialog, currentChanges(), {',
+                `      title: '${namespace}:forms.leaveTitle',`,
+                `      submitText: '${namespace}:forms.leave',`,
+                `      cancelText: '${namespace}:forms.stay'`,
+                '    }).then((leaves) => {',
+                '      if (leaves) blocker.proceed?.()',
+                '      else blocker.reset?.()',
+                '      onAsking(false)',
+                '    })',
+                '  }, [blocked])',
+                '  useEffect(() => {',
+                '    const hold = (event: BeforeUnloadEvent): void => {',
+                '      if (currentChanges() > 0) event.preventDefault()',
+                '    }',
+                "    window.addEventListener('beforeunload', hold)",
+                "    return () => window.removeEventListener('beforeunload', hold)",
+                '  }, [currentChanges])',
+                '  return null',
+                '}',
+                '',
+                '/** Asks « Quitter sans enregistrer ? » before a page whose form has changes is left; there only while there are some. */',
+                'const LeaveGuard = (): ReactElement | null => {',
+                '  const { changes } = useFormContext()',
+                '  const [asking, setAsking] = useState(false)',
+                '  return changes > 0 || asking ? <Guard onAsking={setAsking} /> : null',
+                '}',
+                '',
+                '/** The form a composition holds, for what it does outside of the submission: none while it is not drawn. */',
+                'export const useFormHandle = (): RefObject<SubmittedForm | null> => useRef<SubmittedForm>(null)',
+                '',
+                'const FormFrame = ({',
+                '  handle,',
+                '  requiresChange,',
+                '  children',
+                '}: {',
+                '  handle?: RefObject<SubmittedForm | null>',
+                '  requiresChange: boolean',
+                '  children?: ReactNode',
+                '}): ReactElement => {',
+                '  const { changes, currentChanges, markSaved, reset } = useFormContext()',
+                '  useEffect(() => {',
+                '    if (!handle) return',
+                '    handle.current = { currentChanges, markSaved, reset }',
+                '    return () => {',
+                '      handle.current = null',
+                '    }',
+                '  }, [handle, currentChanges, markSaved, reset])',
+                '  return (',
+                '    <FrameContext.Provider',
+                '      value={{ changes, currentChanges, markSaved, reset, submitClosed: requiresChange && changes === 0 }}>',
+                '      {children}',
+                '    </FrameContext.Provider>',
+                '  )',
+                '}',
+                '',
+                'type DocumentFormProps<Shape extends FieldShape> = {',
+                '  schema: Schema<Shape>',
+                '  /** The document it changes; a new one without it, or without its key. */',
+                '  document?: Infer<Schema<Shape>>',
+                '  /** How many times the state it reads was emptied: each one starts a new document. */',
+                '  emptied?: number',
+                '  /** A document already saved is submitted only once it has changed. */',
+                '  requiresChange?: boolean',
+                '  handle?: RefObject<SubmittedForm | null>',
+                '  style?: Style',
+                '  onSubmit?: (draft: Infer<Schema<Shape>>, form: SubmittedForm) => Promise<unknown>',
+                '  children?: ReactNode',
+                '}',
+                '',
+                '/**',
+                ' * The form of a document. Another document starts it again; the new document it',
+                ' * has just created keeps it, with what was typed while it was saving. A second',
+                ' * submission does nothing while the first one runs.',
+                ' */',
+                'export const DocumentForm = <Shape extends FieldShape>({',
+                '  schema,',
+                '  document,',
+                '  emptied = 0,',
+                '  requiresChange = false,',
+                '  handle,',
+                '  style,',
+                '  onSubmit,',
+                '  children',
+                '}: DocumentFormProps<Shape>): ReactElement => {',
+                '  // The same object while its content does not change: the draft is not replaced for nothing.',
+                '  const kept = useRef(document)',
+                '  if (JSON.stringify(kept.current) !== JSON.stringify(document)) kept.current = document',
+                '  const running = useRef(false)',
+                '  // The document this form created, and the key the form had before.',
+                '  const created = useRef<{ id: string; formKey: string }>(undefined)',
+                '  const keyOf = (doc: unknown): string | undefined => {',
+                '    const id = (doc as { _id?: unknown } | undefined)?._id',
+                "    return id === undefined || id === null || id === '' ? undefined : String(id)",
+                '  }',
+                '  const id = keyOf(document)',
+                '  const formKey = id === undefined ? `new:${emptied}` : created.current?.id === id ? created.current.formKey : id',
+                '  const closes = requiresChange && id !== undefined',
+                '  const submit = async (draft: Infer<Schema<Shape>>, form: SubmittedForm): Promise<void> => {',
+                '    if (running.current || (closes && !form.currentChanges())) return',
+                '    running.current = true',
+                '    try {',
+                '      await onSubmit?.(draft, {',
+                '        ...form,',
+                '        markSaved: (saved) => {',
+                '          const savedId = keyOf(saved)',
+                '          if (id === undefined && savedId) created.current = { id: savedId, formKey }',
+                '          form.markSaved(saved)',
+                '        }',
+                '      })',
+                '    } finally {',
+                '      running.current = false',
+                '    }',
+                '  }',
+                '  return (',
+                '    <SchemaForm',
+                '      key={formKey}',
+                '      schema={schema}',
+                '      entity={kept.current}',
+                '      controlComponent={DocFieldControl}',
+                '      quiet',
+                '      emptyTextIsMissing',
+                '      style={style}',
+                '      onSubmit={submit}>',
+                '      <LeaveGuard />',
+                '      <FormFrame handle={handle} requiresChange={closes}>',
+                '        {children}',
+                '      </FormFrame>',
+                '    </SchemaForm>',
+                '  )',
+                '}',
+                '',
+                '/** « 3 modifications non enregistrées », those of the form around; nothing when there is none. */',
+                'export const FormChanges = (): ReactElement | null => {',
+                '  const changes = useContext(FrameContext)?.changes',
+                `  return changes ? <Text text={{ key: '${namespace}:forms.changes', options: { count: changes } }} /> : null`,
+                '}',
+                '',
+                '/**',
+                ' * A button that submits the form around it, or puts its changes back (`resets`):',
+                ' * disabled when it would do nothing. `discard` asks « Abandonner les',
+                ' * modifications ? » when there are some, and gives false when the person keeps them.',
+                ' */',
+                'export const FormButton = ({',
+                '  resets = false,',
+                '  disabled,',
+                '  onClick,',
+                '  ...props',
+                "}: Omit<ButtonProps, 'onClick'> & {",
+                '  resets?: boolean',
+                '  onClick?: (discard: () => Promise<boolean>) => Promise<unknown>',
+                '}): ReactElement => {',
+                '  const form = useContext(FrameContext)',
+                '  const { openDialog } = useDialog()',
+                '  const discard = async (): Promise<boolean> => {',
+                '    if (!form) return false',
+                '    const count = form.currentChanges()',
+                '    if (!count) return true',
+                '    const agreed = await confirmChangesLost(openDialog, count, {',
+                `      title: '${namespace}:forms.discardTitle',`,
+                `      submitText: '${namespace}:forms.discard',`,
+                `      cancelText: '${namespace}:forms.keepEditing'`,
+                '    })',
+                '    if (agreed) form.reset()',
+                '    return agreed',
+                '  }',
+                "  const idle = (resets && form?.changes === 0) || (props.type === 'submit' && !!form?.submitClosed)",
+                '  return <Button {...props} disabled={disabled || idle} onClick={onClick && (() => onClick(discard))} />',
+                '}'
+              ]
+
 
               /**
                * The lines of `src/client/values.tsx` (G2 of PLAT-1046): what the
@@ -3018,13 +3298,27 @@ elements:
                   const call = `${opener}(${values.length ? `{ ${values.join(', ')} }` : ''})`
                   return reads.length ? ['{', ...[...reads, call].map((line) => `  ${line}`), '}'] : [call]
                 }
+                // Whether a form of the holder reads a state: `<state>Form` is its handle.
+                const formOf = (state: any): boolean =>
+                  treeOf(holder?.content ?? holder ?? el).some((part: any) =>
+                    part.component?._path?.() === 'PlatformComponents:data.Form' &&
+                    asList(part.values).some((value: any) => value.property?.name === 'document' && !value.expression && value.source === state))
+                // Whether an action of the holder deletes the document of a state.
+                const deletes = (state: any): boolean =>
+                  treeOf(holder?.content ?? holder ?? el).some((part: any) =>
+                    part.instanceOf?._path?.() === 'Platform:actions.DeleteDocument' && part.state === state)
                 // The function of an event: its actions, in order (runActions). It stops
                 // with `false` for an event of a card, which the « lever » of the
                 // composition reads; with nothing for an event of the platform.
+                const resetsForm = (value: any): boolean =>
+                  asList(value?.actions).some((action: any) => action.instanceOf?._path?.() === 'Platform:actions.ResetForm')
                 const handlerOf = (value: any, event: string, card = false): string | undefined => {
                   const payload = event === 'onClick' ? 'undefined' : 'value'
                   const stop = card ? 'return false' : 'return'
                   const submission = event === 'onSubmit' && component?.name === 'Form'
+                  // « Annuler les modifications » is a gesture of `FormButton` (PLAT-2663).
+                  const resets = component?.name === 'Button' && event === 'onClick' && resetsForm(value)
+                  let saves = false
                   const lines: string[] = []
                   for (const action of asList(value.actions)) {
                     const kind = action.instanceOf?.name
@@ -3048,15 +3342,21 @@ elements:
                       lines.push('{')
                       lines.push(`  const saved = await saveDocument(${schema}, ${submission ? payload : name}, services)`)
                       lines.push(`  if (saved === false) ${stop}`)
-                      if (submission) lines.push('  if (saved) {', `    set${pascal(target.name)}(saved)`, `    ${payload} = saved`, '  }')
+                      // The form has no more changes before the actions after it: the route
+                      // they open is not held back (R13 of PLAT-919).
+                      if (submission) saves = true
+                      if (submission) lines.push('  if (saved) {', '    form.markSaved(saved)', `    set${pascal(target.name)}(saved)`, `    ${payload} = saved`, '  }')
                       else lines.push(`  if (saved && !${name}?._id) set${pascal(target.name)}(saved)`)
                       lines.push('}')
                     } else if (kind === 'DeleteDocument' && schema) {
                       lines.push('{')
                       lines.push(`  const deleted = await deleteDocument(${schema}, ${camel(target.name)}, services)`)
                       lines.push(`  if (deleted === false) ${stop}`)
-                      lines.push(`  if (deleted) set${pascal(target.name)}(undefined)`)
+                      if (formOf(target)) lines.push('  if (deleted) {', `    ${camel(target.name)}Form.current?.reset()`, `    set${pascal(target.name)}(undefined)`, '  }')
+                      else lines.push(`  if (deleted) set${pascal(target.name)}(undefined)`)
                       lines.push('}')
+                    } else if (kind === 'ResetForm' && resets) {
+                      lines.push(`if (!(await discard())) ${stop}`)
                     } else if (kind === 'Navigate') {
                       const opening = openingLines(action, payload, stop)
                       if (!opening) {
@@ -3070,7 +3370,7 @@ elements:
                     }
                   }
                   if (lines.length === 0) return undefined
-                  const params = payload === 'value' ? '(value)' : '()'
+                  const params = resets ? '(discard)' : saves ? '(value, form)' : payload === 'value' ? '(value)' : '()'
                   return `{async ${params} => {\n${lines.map((line) => `${pad}  ${line}`).join('\n')}\n${pad}}}`
                 }
 
@@ -3171,10 +3471,9 @@ elements:
                 if (inCatalogue && pkg === 'data' && ['State', 'Subscription'].includes(component.name)) return ''
 
                 // A form (PLAT-1293): the draft of the document it reads, a new one when
-                // it reads nothing, its controls chosen by the type of each field; its
-                // submission plays `onSubmit` with the draft, whose actions show their
-                // own messages (`quiet`). Keyed by the key of the document, another
-                // document starts it again; « vider » too (E5, E9).
+                // it reads nothing: `DocumentForm` of `forms.tsx` (PLAT-2663), which counts its
+                // changes and guards its page. Its submission plays `onSubmit` with the draft;
+                // another document starts it again, « vider » too (E5, E9).
                 if (inCatalogue && pkg === 'data' && component.name === 'Form') {
                   const value = valueOf('document')
                   const source = value?.source
@@ -3184,20 +3483,25 @@ elements:
                     log.warning(`${el._path()}: the form reads no document of an entity, skipped`)
                     return ''
                   }
-                  const fresh = isState(source) && cleared.includes(source) ? `\`new:\${${camel(source.name)}Cleared}\`` : "'new'"
                   const attrs = [
-                    `key={String(${read}?._id ?? ${fresh})}`,
                     `schema={${pascal(entity.name)}}`,
-                    `entity={${read}}`,
-                    'controlComponent={DocFieldControl}',
-                    'quiet',
-                    'emptyTextIsMissing'
+                    `document={${read}}`,
+                    ...(isState(source) && cleared.includes(source) ? [`emptied={${camel(source.name)}Cleared}`] : []),
+                    ...(valueOf('requiresChange')?.value === true ? ['requiresChange'] : []),
+                    ...(isState(source) && deletes(source) ? [`handle={${camel(source.name)}Form}`] : [])
                   ]
                   const submit = valueOf('onSubmit') ? handlerOf(valueOf('onSubmit'), 'onSubmit') : undefined
                   if (submit) attrs.push(`onSubmit=${submit}`)
                   const style = styleOf(valueOf('style')?.value)
                   if (style) attrs.push(`style=${style}`)
-                  return tag('SchemaForm', attrs, childrenOf(zoneOf('children'), indent + 2))
+                  return tag('DocumentForm', attrs, childrenOf(zoneOf('children'), indent + 2))
+                }
+
+                // The count of the changes of the form around (PLAT-2663).
+                if (inCatalogue && pkg === 'data' && component.name === 'FormChanges') {
+                  const style = styleOf(valueOf('style')?.value)
+                  if (!style) return tag('FormChanges', [], [])
+                  return tag('Column', [`style=${style}`], [tag('FormChanges', [], [], `${pad}  `)])
                 }
 
                 // A field control (PLAT-1293 CF1): the control of its field, under the
@@ -3319,7 +3623,12 @@ elements:
                   else if (typeof written === 'boolean') attrs.push(written ? prop : `${prop}={false}`)
                   else log.warning(`${el._path()}: the prop ${prop} is not written`)
                 }
-                return tag(name, attrs, childrenOf(zoneOf('children'), indent + 2))
+                // A button that submits a form, or puts its changes back, is disabled when it
+                // would do nothing (PLAT-2663).
+                const resets = name === 'Button' && resetsForm(valueOf('onClick'))
+                if (resets) attrs.push('resets')
+                const ofForm = resets || (name === 'Button' && valueOf('type')?.value === 'submit')
+                return tag(ofForm ? 'FormButton' : name, attrs, childrenOf(zoneOf('children'), indent + 2))
               }
           - name: textKeyOf
             instanceOf: Core:FunctionProperty
